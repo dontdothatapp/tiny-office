@@ -1,0 +1,14 @@
+{
+  "name": "tiny-office",
+  "version": "0.1.0",
+  "description": "A pixel-art office that shows your Claude Code sessions and their helpers at work.",
+  "license": "MIT",
+  "bin": { "tiny-office": "server.js" },
+  "scripts": {
+    "start": "node server.js --open",
+    "demo": "node server.js --demo --open",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=18" },
+  "files": ["server.js", "lib", "public"]
+}

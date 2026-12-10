@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tiny Office</title>
+  <link rel="icon" id="favicon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span id="logo" aria-label="Tiny Office"></span>
+      <span id="mode" class="mode">connecting…</span>
+    </div>
+    <div id="chips" class="chips" aria-live="polite"></div>
+    <div class="actions">
+      <button id="btn-labels" class="btn" aria-pressed="false" title="Show what everyone is doing (L)">Labels</button>
+      <button id="btn-legend" class="btn" aria-expanded="false" title="What the outfits and rooms mean (?)">Who's who?</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="stage" id="stage">
+      <div class="frame" id="frame">
+        <canvas id="office" aria-label="Pixel-art office showing your Claude Code sessions"></canvas>
+        <div id="labels" class="labels"></div>
+        <div id="tooltip" class="tooltip" hidden></div>
+        <div id="empty" class="empty" hidden>
+          <p class="empty-title">The office is empty.</p>
+          <p>Start a Claude Code session and someone will walk in.</p>
+          <p class="muted">Just looking? Run <code>node server.js --demo</code></p>
+        </div>
+        <div id="offline" class="offline" hidden>Lost the connection to the server. Reconnecting…</div>
+      </div>
+      <section class="feed" id="feed-wrap" aria-label="Latest steps across all sessions">
+        <h2 class="section-title">Latest steps</h2>
+        <ol id="feed" class="feed-list"></ol>
+      </section>
+      <aside id="legend" class="legend" hidden></aside>
+    </section>
+
+    <aside class="sidebar">
+      <section id="inspector" class="inspector"></section>
+      <section id="sessions" class="sessions"></section>
+    </aside>
+  </main>
+
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

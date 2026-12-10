@@ -1,0 +1,143 @@
+#!/usr/bin/env node
+'use strict';
+// Tiny Office: a pixel-art office that shows your Claude Code sessions at work.
+// Runs locally, reads ~/.claude read-only, listens on 127.0.0.1 only.
+
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFile } = require('child_process');
+const { Watcher } = require('./lib/watcher');
+
+function parseArgs(argv) {
+  const opts = { port: 4317, host: '127.0.0.1', claudeDir: path.join(os.homedir(), '.claude'), windowMin: 30, demo: false, open: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const next = () => argv[++i];
+    if (a === '--port' || a === '-p') opts.port = Number(next());
+    else if (a === '--claude-dir') opts.claudeDir = path.resolve(next());
+    else if (a === '--window') opts.windowMin = Number(next());
+    else if (a === '--demo') opts.demo = true;
+    else if (a === '--open') opts.open = true;
+    else if (a === '--help' || a === '-h') opts.help = true;
+  }
+  return opts;
+}
+
+const HELP = `
+Tiny Office: watch your Claude Code sessions as a pixel-art office.
+
+Usage: node server.js [options]
+
+  --port <n>          Port to listen on (default 4317)
+  --window <minutes>  Show sessions active in the last N minutes (default 30)
+  --claude-dir <dir>  Claude Code data folder (default ~/.claude)
+  --demo              Show made-up sessions instead of your real ones
+  --open              Open the office in your browser
+`;
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  if (opts.help) {
+    process.stdout.write(HELP);
+    return;
+  }
+
+  let demo = null;
+  let claudeDir = opts.claudeDir;
+  if (opts.demo) {
+    demo = require('./lib/demo').startDemo();
+    claudeDir = demo.claudeDir;
+  }
+
+  const watcher = new Watcher({ claudeDir, windowMs: opts.windowMin * 60 * 1000 });
+  watcher.on('error', (e) => console.error('[tiny-office] watcher error:', e.message));
+  const clients = new Set();
+  let pending = null;
+
+  function payload() {
+    return JSON.stringify({ ...watcher.snapshot(), demo: !!demo });
+  }
+
+  function broadcast() {
+    pending = null;
+    if (!clients.size) return;
+    const data = `event: state\ndata: ${payload()}\n\n`;
+    for (const res of clients) res.write(data);
+  }
+
+  watcher.on('change', () => {
+    if (!pending) pending = setTimeout(broadcast, 200);
+  });
+  setInterval(broadcast, 4000).unref(); // time-based changes (idle, "for 3m", ...)
+  setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 20000).unref();
+  watcher.start();
+
+  const publicDir = path.join(__dirname, 'public');
+  const allowedHosts = new Set([`localhost:${opts.port}`, `127.0.0.1:${opts.port}`, `[::1]:${opts.port}`]);
+
+  const server = http.createServer((req, res) => {
+    // Only answer requests addressed to this machine (blocks DNS-rebinding pages).
+    if (!allowedHosts.has(String(req.headers.host || ''))) {
+      res.writeHead(403).end('Forbidden');
+      return;
+    }
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/api/state') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(payload());
+      return;
+    }
+    if (url.pathname === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+      res.write(`event: state\ndata: ${payload()}\n\n`);
+      clients.add(res);
+      req.on('close', () => clients.delete(res));
+      return;
+    }
+    let rel = decodeURIComponent(url.pathname);
+    if (rel === '/') rel = '/index.html';
+    const file = path.normalize(path.join(publicDir, rel));
+    if (!file.startsWith(publicDir + path.sep)) {
+      res.writeHead(403).end('Forbidden');
+      return;
+    }
+    fs.readFile(file, (err, buf) => {
+      if (err) {
+        res.writeHead(404).end('Not found');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+      res.end(buf);
+    });
+  });
+
+  server.listen(opts.port, opts.host, () => {
+    const url = `http://localhost:${opts.port}`;
+    console.log(`\n  Tiny Office is open at ${url}${demo ? '  (demo mode)' : ''}`);
+    console.log(`  Reading sessions from ${demo ? 'a made-up demo folder' : claudeDir} (read-only)\n`);
+    if (opts.open) {
+      const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
+      execFile(cmd, [url], () => {});
+    }
+  });
+
+  const shutdown = () => {
+    if (demo) demo.stop();
+    process.exit(0);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+main();

@@ -1,0 +1,111 @@
+# Tiny Office
+
+A pixel-art office that shows your [Claude Code](https://claude.com/claude-code) sessions at work.
+
+Every session gets a little team: the main agent plus one character per helper (subagent). They walk between rooms as they read, write, test and wait, so a glance tells you which sessions are busy, which are waiting on helpers, and which need you.
+
+![Tiny Office in demo mode](docs/screenshot.png)
+
+*Demo mode, with made-up sessions.*
+
+## Quick start
+
+You need Node.js 18 or newer. There is nothing to install and no dependencies.
+
+```bash
+git clone https://github.com/dontdothatapp/tiny-office.git
+cd tiny-office
+node server.js --open
+```
+
+The office opens at <http://localhost:4317>. Start (or keep using) Claude Code in any project and its characters walk in.
+
+Just want to look around? Run the demo, which uses made-up sessions:
+
+```bash
+node server.js --demo --open
+```
+
+## Who's who
+
+| What you see | What it means |
+| --- | --- |
+| **Top colour** | The session. Everyone in the same colour works on the same session. |
+| **Outfit** | The model. Fable wears a suit and tie, Opus a hoodie, Sonnet a polo, Haiku a tee and cap. |
+| **Beard** | Reasoning effort. None for low, then stubble, a short beard, a full beard, and a long white wizard beard for max. |
+| **Headset** | The main agent, the one talking to you. Helpers (subagents) have no headset. |
+| **Speech bubble** | The current tool: pencil for edits, book for reading, flask for tests, and so on. **A yellow bubble means the session needs you.** |
+
+Press <kbd>?</kbd> or click **Who's who?** in the app for the same legend with pictures.
+
+## Rooms
+
+| Room | Who goes there |
+| --- | --- |
+| Planning | Agents writing to-do lists or plans, and thinking at the start of a turn |
+| Library | Reading files, searching code, browsing the web |
+| Dev floor | Editing and writing files |
+| QA lab | Running tests, builds, linters and browser checks. The board on the wall shows the latest results. |
+| Server room | Shell commands, git, deploys, MCP integrations |
+| Break room | Main agents waiting for their helpers to report back |
+| Waiting for you | Sessions that finished, asked you a question, or probably need your permission |
+
+## Following along
+
+- **Hover** anyone to see who they are and what they're doing.
+- **Click** anyone (or a row in the sidebar) to see their model, their to-do list, the last thing they said and their recent steps.
+- **Latest steps** under the office lists every step across all sessions as it happens.
+- **Labels** (or <kbd>L</kbd>) shows what everyone is doing above their heads.
+- The browser tab shows how many sessions need you, for example `(2) Tiny Office`.
+
+## How it works
+
+Claude Code keeps a log of every session in `~/.claude/projects`. Tiny Office reads those logs about once a second, works out what each agent is doing from its latest tool calls, and streams that to the page. It also reads `~/.claude/sessions` to tell which sessions are still running.
+
+There are no hooks to set up, and nothing in your Claude Code settings changes.
+
+Some states are educated guesses:
+
+- If a quick tool (an edit or a file read) hasn't finished after 15 seconds, the agent is shown as *probably* waiting for your permission.
+- A session that finished its turn shows as "your turn" for 20 minutes, then dozes off (idle).
+- Reasoning effort appears only with recent Claude Code versions, which record it in the log. Older logs show `effort ?`.
+
+The log format isn't a public API and can change between Claude Code versions. If something looks off, please open an issue.
+
+## Privacy
+
+- Everything runs on your machine. The server only listens on `127.0.0.1` and refuses requests addressed to any other host name.
+- It only **reads** files in `~/.claude`. It never writes there.
+- No analytics, no network requests, no third-party code. Fonts and art are drawn in the page.
+- The page shows your prompts and file names, so be careful when sharing your screen.
+
+## Options
+
+```text
+node server.js [options]
+
+  --port <n>          Port to listen on (default 4317)
+  --window <minutes>  Show sessions active in the last N minutes (default 30)
+  --claude-dir <dir>  Claude Code data folder (default ~/.claude)
+  --demo              Show made-up sessions instead of your real ones
+  --open              Open the office in your browser
+```
+
+## Development
+
+```bash
+npm test        # parser and classifier tests (node:test, no dependencies)
+npm run demo    # demo mode
+```
+
+The code:
+
+- `lib/parser.js` turns log records into agents and decides what each one is doing.
+- `lib/classify.js` maps tool calls to rooms, icons and labels.
+- `lib/watcher.js` tails the log files.
+- `lib/demo.js` writes made-up logs for demo mode.
+- `public/js/` contains the office map (`office.js`), the characters (`sprites.js`) and the app (`main.js`). Everything is drawn with rectangles, so there are no image assets.
+
+## License
+
+MIT. Tiny Office is an unofficial fan project and is not affiliated with or endorsed by Anthropic.
