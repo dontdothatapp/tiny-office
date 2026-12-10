@@ -327,7 +327,11 @@ function updateLabels() {
       labelEls.delete(key);
     }
   }
-  for (const [key, full] of want) {
+  const placed = [];
+  const frameW = W * scale;
+  const order = [...want.keys()].sort((k1, k2) => actors.get(k2).y - actors.get(k1).y);
+  for (const key of order) {
+    const full = want.get(key);
     const a = actors.get(key);
     let el = labelEls.get(key);
     if (!el) {
@@ -347,8 +351,19 @@ function updateLabels() {
     el.className = full ? 'label' : 'label small';
     el.style.setProperty('--c', sessionColor(a.session));
     const seated = ['sit', 'type', 'sleep'].includes(poseOf(a));
-    const top = a.y - (seated ? 22 : 25) - 15;
-    el.style.transform = `translate(${Math.round(a.x * scale)}px, ${Math.round(top * scale)}px) translate(-50%, -100%)`;
+    // keep labels inside the office and stack the ones that would overlap
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    let left = Math.min(Math.max(a.x * scale - w / 2, 2), frameW - w - 2);
+    let bottom = (a.y - (seated ? 22 : 25) - 15) * scale;
+    for (let i = 0; i < 4; i++) {
+      const hit = placed.find((r) => left < r.right && left + w > r.left && bottom > r.top && bottom - h < r.bottom);
+      if (!hit) break;
+      bottom = hit.top - 2;
+    }
+    bottom = Math.max(bottom, h + 2);
+    placed.push({ left, right: left + w, top: bottom - h, bottom });
+    el.style.transform = `translate(${Math.round(left)}px, ${Math.round(bottom - h)}px)`;
     el.style.zIndex = full ? 2 : 1;
   }
 }
