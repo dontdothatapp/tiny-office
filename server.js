@@ -9,6 +9,7 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 const { Watcher } = require('./lib/watcher');
+const hooks = require('./lib/hooks');
 
 function parseArgs(argv) {
   const opts = { port: 4317, host: '127.0.0.1', claudeDir: path.join(os.homedir(), '.claude'), windowMin: 30, demo: false, open: false };
@@ -20,6 +21,8 @@ function parseArgs(argv) {
     else if (a === '--window') opts.windowMin = Number(next());
     else if (a === '--demo') opts.demo = true;
     else if (a === '--open') opts.open = true;
+    else if (a === '--install-hooks') opts.installHooks = true;
+    else if (a === '--uninstall-hooks') opts.uninstallHooks = true;
     else if (a === '--help' || a === '-h') opts.help = true;
   }
   return opts;
@@ -35,7 +38,31 @@ Usage: node server.js [options]
   --claude-dir <dir>  Claude Code data folder (default ~/.claude)
   --demo              Show made-up sessions instead of your real ones
   --open              Open the office in your browser
+
+Optional, for exact "waiting for your OK" (see the README):
+  --install-hooks     Add Tiny Office's hooks to ~/.claude/settings.json
+  --uninstall-hooks   Remove them again
 `;
+
+function runHookSetup(opts) {
+  const settingsFile = path.join(opts.claudeDir, 'settings.json');
+  try {
+    if (opts.installHooks) {
+      const r = hooks.install(opts.claudeDir);
+      console.log(`\n  Added Tiny Office hooks (${r.events.join(', ')}) to ${r.file}`);
+      if (r.backup) console.log(`  Your previous settings are saved in ${r.backup}`);
+      console.log('  They record only when a prompt is waiting, never what a tool does.');
+      console.log('  Sessions you start from now on use them. To remove: node server.js --uninstall-hooks\n');
+    } else {
+      const r = hooks.uninstall(opts.claudeDir);
+      if (r.removed) console.log(`\n  Removed Tiny Office hooks from ${r.file} (backup: ${r.backup})\n`);
+      else console.log(`\n  No Tiny Office hooks found in ${settingsFile}. Nothing changed.\n`);
+    }
+  } catch (e) {
+    console.error(`\n  ${e.message}\n`);
+    process.exitCode = 1;
+  }
+}
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -52,6 +79,10 @@ function main() {
     process.stdout.write(HELP);
     return;
   }
+  if (opts.installHooks || opts.uninstallHooks) {
+    runHookSetup(opts);
+    return;
+  }
 
   let demo = null;
   let claudeDir = opts.claudeDir;
@@ -60,7 +91,7 @@ function main() {
     claudeDir = demo.claudeDir;
   }
 
-  const watcher = new Watcher({ claudeDir, windowMs: opts.windowMin * 60 * 1000 });
+  const watcher = new Watcher({ claudeDir, windowMs: opts.windowMin * 60 * 1000, officeHome: demo ? null : hooks.officeHome() });
   watcher.on('error', (e) => console.error('[tiny-office] watcher error:', e.message));
   const clients = new Set();
   let pending = null;

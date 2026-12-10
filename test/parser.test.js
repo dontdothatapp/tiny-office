@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createSession, applyRecord, applyMeta, deriveSession, helperForgettable, constants } = require('../lib/parser');
+const { createSession, applyRecord, applyMeta, applySignal, deriveSession, helperForgettable, constants } = require('../lib/parser');
 const { classifyTool, modelInfo } = require('../lib/classify');
 
 const T0 = Date.parse('2026-01-01T10:00:00Z');
@@ -317,6 +317,63 @@ test('TaskCreate ids follow the tool result, so TaskUpdate finds the right item'
   applyRecord(s, { type: 'user', timestamp: at(2), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'Task #7 created successfully: Write tests' }] } });
   applyRecord(s, toolUse('u1', 'TaskUpdate', { taskId: '7', status: 'completed' }, 3));
   assert.deepEqual(deriveSession(s, T0 + 4000).todos.map((t) => [t.id, t.status]), [['7', 'completed']]);
+});
+
+test('hooks: a permission request shows at once and clears when the tool gets its result', () => {
+  const s = session();
+  s.live = true;
+  s.hooksExact = true;
+  applyRecord(s, prompt('go', 0));
+  applyRecord(s, toolUse('e1', 'Edit', { file_path: '/x/app.ts' }, 1));
+  applySignal(s, { e: 'ask', tool: 'Edit', t: T0 + 1200 });
+  let m = main(s, 2);
+  assert.equal(m.status, 'needs_you');
+  assert.equal(m.label, 'Waiting for your OK: Editing app.ts');
+  // the notification ~6 s later is the same prompt
+  assert.equal(applySignal(s, { e: 'notify', kind: 'permission_prompt', t: T0 + 7200 }), false);
+  applyRecord(s, toolResult('e1', 30)); // approved (or denied) after a while
+  m = main(s, 31);
+  assert.equal(m.status, 'thinking');
+});
+
+test('hooks: no 15-second guess for sessions that report prompts exactly', () => {
+  const s = session();
+  s.live = true;
+  applyRecord(s, prompt('go', 0));
+  applyRecord(s, toolUse('r1', 'Read', { file_path: '/x/huge.log' }, 1));
+  assert.equal(main(s, 30).status, 'needs_you', 'guessing without hooks');
+  s.hooksExact = true;
+  assert.equal(main(s, 30).status, 'working', 'no prompt reported, so it is just slow');
+});
+
+test('hooks: a helper asking for permission walks to the waiting room; notifications are a fallback', () => {
+  const s = withHelper(false);
+  s.live = true;
+  applyRecord(s, toolUse('b1', 'Bash', { command: 'git push' }, 4), 'h1');
+  applySignal(s, { e: 'ask', tool: 'Bash', agent: 'h1', t: T0 + 4100 });
+  const h = helper(s, 5);
+  assert.equal(h.status, 'needs_you');
+  assert.equal(h.room, 'lobby');
+  assert.match(h.label, /^Waiting for your OK: /);
+  assert.equal(deriveSession(s, T0 + 5000).status, 'needs_you');
+
+  const s2 = session();
+  s2.live = true;
+  applyRecord(s2, prompt('go', 0));
+  applyRecord(s2, toolUse('m1', 'mcp__db__query', {}, 1));
+  applySignal(s2, { e: 'notify', kind: 'elicitation_dialog', t: T0 + 2000 });
+  assert.equal(main(s2, 3).label, 'Waiting for your answer');
+});
+
+test('hooks: a prompt left open by a session that has exited does not wait forever', () => {
+  const s = session();
+  s.live = true;
+  applyRecord(s, prompt('go', 0));
+  applyRecord(s, toolUse('b1', 'Bash', { command: 'make' }, 1));
+  applySignal(s, { e: 'ask', tool: 'Bash', t: T0 + 1100 });
+  s.live = false;
+  assert.equal(main(s, 30).status, 'needs_you');
+  assert.notEqual(main(s, 120).label.startsWith('Waiting for your OK'), true);
 });
 
 test('classifier covers the common tools', () => {

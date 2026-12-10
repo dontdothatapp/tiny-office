@@ -176,8 +176,13 @@ function leave(a) {
 function onState(s) {
   state = s;
   clockOffset = Date.now() - s.now;
-  els.mode.textContent = s.demo ? 'demo' : 'live';
+  els.mode.textContent = s.demo ? 'demo' : s.hooks ? 'live · hooks on' : 'live';
   els.mode.className = 'mode ' + (s.demo ? 'demo' : 'live');
+  els.mode.title = s.demo
+    ? 'Made-up sessions'
+    : s.hooks
+      ? 'Hooks are installed: permission prompts show the moment they appear (in sessions started after the install)'
+      : 'Permission prompts are guessed. Run node server.js --install-hooks to make them exact';
   const seen = new Set();
   for (const sess of s.sessions) {
     for (const ag of sess.agents) {

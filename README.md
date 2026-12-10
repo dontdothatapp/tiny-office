@@ -62,21 +62,41 @@ Press <kbd>?</kbd> or click **Who's who?** in the app for the same legend with p
 
 Claude Code keeps a log of every session in `~/.claude/projects`. Tiny Office reads those logs about once a second, works out what each agent is doing from its latest tool calls, and streams that to the page. It also reads `~/.claude/sessions` to tell which sessions are still running.
 
-There are no hooks to set up, and nothing in your Claude Code settings changes.
+Out of the box there are no hooks to set up, and nothing in your Claude Code settings changes. For exact permission prompts, see [below](#exact-permission-prompts-optional).
 
 Some states are educated guesses:
 
-- If a quick tool (an edit or a file read) hasn't finished after 15 seconds, the agent is shown as *probably* waiting for your permission.
+- If a quick tool (an edit or a file read) hasn't finished after 15 seconds, the agent is shown as *probably* waiting for your permission. The optional hooks below replace this guess.
 - A session that finished its turn shows as "your turn" for 20 minutes, then dozes off (idle).
 - A helper is shown until it reports back, is stopped, or writes nothing for 5 minutes (an hour if it is inside one long command, such as a build).
 - Reasoning effort appears only with recent Claude Code versions, which record it in the log. Older logs show `effort ?`.
 
 The log format isn't a public API and can change between Claude Code versions. If something looks off, please open an issue.
 
+## Exact permission prompts (optional)
+
+Claude Code doesn't log when it shows you a permission prompt, so by default Tiny Office guesses. To make it exact, add three small hooks to your Claude Code settings:
+
+```bash
+node server.js --install-hooks
+```
+
+This adds `PermissionRequest`, `Notification` and `SessionEnd` hooks to `~/.claude/settings.json` (your old file is kept as `settings.json.tiny-office-backup`). Sessions you start afterwards show "Waiting for your OK" the moment a prompt appears, including prompts from helpers, and MCP servers asking you a question show as "Waiting for your answer". The badge at the top says `live · hooks on`.
+
+- The hooks run in the background, never block Claude Code and never answer a prompt for you.
+- They write one short line per prompt to `~/.tiny-office/signals/<session>.jsonl`: the event, the tool's name and the time. Never the tool's input. The file is deleted when the session ends.
+- One gap: Claude Code doesn't report the moment you click Allow. A command you approve shows as waiting until it finishes, which only shows for long ones such as builds.
+
+To remove them:
+
+```bash
+node server.js --uninstall-hooks
+```
+
 ## Privacy
 
 - Everything runs on your machine. The server only listens on `127.0.0.1` and refuses requests addressed to any other host name.
-- It only **reads** files in `~/.claude`. It never writes there.
+- It only **reads** files in `~/.claude`. It never writes there. The one exception is `--install-hooks`, which you run yourself and can undo.
 - No analytics, no network requests, no third-party code. Fonts and art are drawn in the page.
 - The page shows your prompts and file names, so be careful when sharing your screen.
 
@@ -90,6 +110,8 @@ node server.js [options]
   --claude-dir <dir>  Claude Code data folder (default ~/.claude)
   --demo              Show made-up sessions instead of your real ones
   --open              Open the office in your browser
+  --install-hooks     Add the optional hooks for exact permission prompts
+  --uninstall-hooks   Remove them again
 ```
 
 ## Development

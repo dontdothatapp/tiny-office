@@ -10,5 +10,5 @@
     "test": "node --test"
   },
   "engines": { "node": ">=18" },
-  "files": ["server.js", "lib", "public"]
+  "files": ["server.js", "lib", "public", "hooks"]
 }
