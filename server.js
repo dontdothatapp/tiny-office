@@ -87,6 +87,16 @@ function main() {
   const allowedHosts = new Set([`localhost:${opts.port}`, `127.0.0.1:${opts.port}`, `[::1]:${opts.port}`]);
 
   const server = http.createServer((req, res) => {
+    try {
+      handle(req, res);
+    } catch (_) {
+      // A malformed URL must never take the server down.
+      if (!res.headersSent) res.writeHead(400);
+      res.end('Bad request');
+    }
+  });
+
+  function handle(req, res) {
     // Only answer requests addressed to this machine (blocks DNS-rebinding pages).
     if (!allowedHosts.has(String(req.headers.host || ''))) {
       res.writeHead(403).end('Forbidden');
@@ -108,7 +118,7 @@ function main() {
     let rel = decodeURIComponent(url.pathname);
     if (rel === '/') rel = '/index.html';
     const file = path.normalize(path.join(publicDir, rel));
-    if (!file.startsWith(publicDir + path.sep)) {
+    if (rel.includes('\0') || !file.startsWith(publicDir + path.sep)) {
       res.writeHead(403).end('Forbidden');
       return;
     }
@@ -120,7 +130,7 @@ function main() {
       res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
       res.end(buf);
     });
-  });
+  }
 
   server.listen(opts.port, opts.host, () => {
     const url = `http://localhost:${opts.port}`;

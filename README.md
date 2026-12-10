@@ -68,6 +68,7 @@ Some states are educated guesses:
 
 - If a quick tool (an edit or a file read) hasn't finished after 15 seconds, the agent is shown as *probably* waiting for your permission.
 - A session that finished its turn shows as "your turn" for 20 minutes, then dozes off (idle).
+- A helper is shown until it reports back, is stopped, or writes nothing for 5 minutes (an hour if it is inside one long command, such as a build).
 - Reasoning effort appears only with recent Claude Code versions, which record it in the log. Older logs show `effort ?`.
 
 The log format isn't a public API and can change between Claude Code versions. If something looks off, please open an issue.

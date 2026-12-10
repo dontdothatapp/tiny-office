@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createSession, applyRecord, applyMeta, deriveSession, constants } = require('../lib/parser');
+const { createSession, applyRecord, applyMeta, deriveSession, helperForgettable, constants } = require('../lib/parser');
 const { classifyTool, modelInfo } = require('../lib/classify');
 
 const T0 = Date.parse('2026-01-01T10:00:00Z');
@@ -164,6 +164,159 @@ test('system reminders and sidechain records are ignored', () => {
   const view = deriveSession(s, T0 + 2000);
   assert.equal(view.lastPrompt, 'Real question');
   assert.equal(view.agents[0].status, 'thinking');
+});
+
+const meta = (text, sec) => ({ type: 'user', timestamp: at(sec), isMeta: true, message: { role: 'user', content: text } });
+const notification = (taskId, toolUseId, status, sec) => ({
+  type: 'attachment',
+  timestamp: at(sec),
+  attachment: {
+    type: 'queued_command',
+    commandMode: 'task-notification',
+    prompt: `<task-notification>\n<task-id>${taskId}</task-id>\n<tool-use-id>${toolUseId}</tool-use-id>\n<status>${status}</status>\n</task-notification>`,
+  },
+});
+function helper(s, sec) {
+  return deriveSession(s, T0 + sec * 1000).agents.find((a) => !a.isMain);
+}
+// Main starts a helper (sync unless background) that is busy reading a file at second 3.
+function withHelper(background = false) {
+  const s = session();
+  applyRecord(s, prompt('go', 0));
+  applyRecord(s, toolUse('ag1', 'Agent', { subagent_type: 'general-purpose', description: 'x', run_in_background: background }, 1));
+  if (background) {
+    applyRecord(s, toolResult('ag1', 1));
+    applyRecord(s, reply('Started a helper.', 2));
+  }
+  applyMeta(s, 'h1', { agentType: 'general-purpose', toolUseId: 'ag1', finished: false }, T0 + 1000);
+  applyRecord(s, request(2, 'claude-sonnet-5-5', 'medium'), 'h1');
+  applyRecord(s, toolUse('r1', 'Read', { file_path: 'a.md' }, 3), 'h1');
+  return s;
+}
+
+test('slash commands that never reach the model do not start a turn', () => {
+  const s = session();
+  applyRecord(s, prompt('Fix it', 0));
+  applyRecord(s, reply('Done.', 2));
+  applyRecord(s, prompt('<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args></command-args>', 5));
+  assert.equal(main(s, 6).status, 'needs_you');
+  assert.equal(deriveSession(s, T0 + 6000).lastPrompt, '/model');
+  // a skill command does reach the model: its api-request starts the turn
+  applyRecord(s, prompt('<command-message>simplify</command-message>\n<command-name>/simplify</command-name>\n<command-args>the parser</command-args>', 8));
+  applyRecord(s, request(9));
+  assert.equal(main(s, 10).status, 'thinking');
+  assert.equal(deriveSession(s, T0 + 10000).lastPrompt, '/simplify the parser');
+});
+
+test('compaction summaries are not prompts', () => {
+  const s = session();
+  applyRecord(s, prompt('Fix the login bug', 0));
+  applyRecord(s, reply('Done.', 2));
+  applyRecord(s, { ...prompt('This session is being continued from a previous conversation…', 5), isCompactSummary: true, isVisibleInTranscriptOnly: true });
+  assert.equal(main(s, 6).status, 'needs_you');
+  assert.equal(deriveSession(s, T0 + 6000).lastPrompt, 'Fix the login bug');
+});
+
+test('a finished helper that is woken up again works again', () => {
+  const s = withHelper(true);
+  applyRecord(s, toolResult('r1', 4), 'h1');
+  applyRecord(s, reply('Report.', 5), 'h1');
+  applyMeta(s, 'h1', { agentType: 'general-purpose', toolUseId: 'ag1', finished: true }, T0 + 5500);
+  applyRecord(s, notification('h1', 'ag1', 'completed', 6));
+  assert.equal(helper(s, 7).status, 'done');
+  // a follow-up message wakes it
+  applyRecord(s, meta('Also check b.md', 20), 'h1');
+  applyRecord(s, request(21, 'claude-sonnet-5-5', 'medium'), 'h1');
+  applyRecord(s, toolUse('r2', 'Read', { file_path: 'b.md' }, 22), 'h1');
+  assert.equal(helper(s, 23).status, 'working');
+  assert.equal(main(s, 23).status, 'waiting_helpers');
+  // an old meta file read late does not mark it done again
+  applyMeta(s, 'h1', { agentType: 'general-purpose', toolUseId: 'ag1', finished: true }, T0 + 5500);
+  assert.equal(helper(s, 24).status, 'working');
+});
+
+test('a helper inside one long tool call does not go stale', () => {
+  const s = withHelper(true);
+  applyRecord(s, toolResult('r1', 4), 'h1');
+  applyRecord(s, toolUse('b1', 'Bash', { command: 'npm run build' }, 5), 'h1');
+  const later = 5 + constants.STALE_MS / 1000 + 60;
+  assert.equal(helper(s, later).status, 'working');
+  assert.equal(main(s, later).status, 'waiting_helpers');
+});
+
+test('a background helper is done when its task notification arrives, whatever the read order', () => {
+  const s = session();
+  applyRecord(s, prompt('go', 0));
+  applyRecord(s, toolUse('ag1', 'Agent', { description: 'x', run_in_background: true }, 1));
+  applyRecord(s, toolResult('ag1', 1));
+  applyRecord(s, reply('Started.', 2));
+  applyRecord(s, notification('h1', 'ag1', 'killed', 9)); // main transcript read first
+  applyRecord(s, toolUse('r1', 'Read', { file_path: 'a.md' }, 3), 'h1'); // then the helper's
+  applyMeta(s, 'h1', { toolUseId: 'ag1', finished: false }, T0 + 3000); // killed helpers never get finished:true
+  assert.equal(helper(s, 10).status, 'done');
+  assert.equal(main(s, 10).status, 'needs_you');
+  assert.equal(helper(s, 10 + constants.DONE_LINGER_MS / 1000 + 1), undefined);
+});
+
+test('stopping a helper with TaskStop ends it', () => {
+  const s = withHelper(true);
+  applyRecord(s, toolUse('ts1', 'TaskStop', { task_id: 'h1' }, 10));
+  assert.equal(helper(s, 10).status, 'working');
+  applyRecord(s, toolResult('ts1', 11));
+  assert.equal(helper(s, 12).status, 'done');
+});
+
+test('a helper the main agent waited for ends when main gets its result, or is interrupted', () => {
+  let s = withHelper(false);
+  assert.equal(main(s, 4).status, 'waiting_helpers');
+  applyRecord(s, toolResult('ag1', 8));
+  assert.equal(helper(s, 9).status, 'done');
+
+  s = withHelper(false);
+  applyRecord(s, prompt('[Request interrupted by user for tool use]', 5));
+  assert.equal(helper(s, 6).status, 'done');
+  assert.equal(main(s, 6).status, 'needs_you');
+});
+
+test('finished helpers can be forgotten after a while', () => {
+  const s = withHelper(false);
+  applyRecord(s, toolResult('r1', 4), 'h1');
+  applyRecord(s, reply('Report.', 5), 'h1');
+  const h = s.agents.get('h1');
+  assert.equal(helperForgettable(s, h, T0 + 6000), false);
+  assert.equal(helperForgettable(s, h, T0 + 5000 + constants.FORGET_MS + 1000), true);
+  assert.equal(helperForgettable(s, s.agents.get('main'), T0 + 999999999), false);
+});
+
+test('tool inputs are not kept in memory', () => {
+  const s = session();
+  applyRecord(s, prompt('go', 0));
+  applyRecord(s, toolUse('w1', 'Write', { file_path: '/x/big.txt', content: 'x'.repeat(100000) }, 1));
+  const a = s.agents.get('main');
+  assert.equal(a.lastTool.input, undefined);
+  assert.equal(a.pending.get('w1').input, undefined);
+  assert.equal(main(s, 2).label, 'Writing big.txt');
+});
+
+test('titles: live name, then your custom title, then the generated one', () => {
+  const s = session();
+  applyRecord(s, prompt('Fix the login bug', 0));
+  assert.equal(deriveSession(s, T0 + 1000).title, 'Fix the login bug');
+  applyRecord(s, { type: 'ai-title', aiTitle: 'Login bug fix' });
+  assert.equal(deriveSession(s, T0 + 1000).title, 'Login bug fix');
+  applyRecord(s, { type: 'custom-title', customTitle: 'auth: login' });
+  assert.equal(deriveSession(s, T0 + 1000).title, 'auth: login');
+  s.liveName = 'my session';
+  assert.equal(deriveSession(s, T0 + 1000).title, 'my session');
+});
+
+test('TaskCreate ids follow the tool result, so TaskUpdate finds the right item', () => {
+  const s = session();
+  applyRecord(s, prompt('go', 0));
+  applyRecord(s, toolUse('c1', 'TaskCreate', { subject: 'Write tests' }, 1));
+  applyRecord(s, { type: 'user', timestamp: at(2), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'Task #7 created successfully: Write tests' }] } });
+  applyRecord(s, toolUse('u1', 'TaskUpdate', { taskId: '7', status: 'completed' }, 3));
+  assert.deepEqual(deriveSession(s, T0 + 4000).todos.map((t) => [t.id, t.status]), [['7', 'completed']]);
 });
 
 test('classifier covers the common tools', () => {
