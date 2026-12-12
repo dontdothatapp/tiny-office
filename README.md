@@ -36,7 +36,7 @@ node server.js --demo --open
 | **Headset** | The main agent, the one talking to you. Helpers (subagents) have no headset. |
 | **Speech bubble** | The current tool: pencil for edits, book for reading, flask for tests, and so on. **A yellow bubble means the session needs you.** |
 
-Press <kbd>?</kbd> or click **Who's who?** in the app for the same legend with pictures.
+Press <kbd>?</kbd>, or pick **Who's who** from the gear menu, for the same legend with pictures.
 
 ## Rooms
 
@@ -52,17 +52,18 @@ Press <kbd>?</kbd> or click **Who's who?** in the app for the same legend with p
 
 ## Following along
 
-- **Hover** anyone to see who they are and what they're doing.
-- **Click** anyone (or a row in the sidebar) to see their model, their to-do list, the last thing they said, their recent steps and the tokens their session used.
-- **Open in Claude** in that panel jumps to the session in the Claude desktop app. For a session running in a terminal you get **Copy resume command** instead. Helpers open the session they belong to, because Claude has no link to a single helper.
-- **The strip above the office** counts how many agents are planning, researching, developing, testing, running shell commands, waiting, idle, or need you. An agent that is thinking counts towards what it was last doing, or as researching at the start of a turn.
-- **Steps** (or <kbd>S</kbd>) shows every step across all sessions as it happens. It is hidden until you ask for it.
-- **Labels** (or <kbd>L</kbd>) shows what everyone is doing above their heads.
-- The browser tab shows how many sessions need you, for example `(2) Tiny Office`.
+- **The list** has one line for each session and one for what it is doing right now. Sessions that need you are on top, and `+2` means two helpers are on it. Point at a session to see where its agent is in the office.
+- **The number on a room's sign** is how many agents are in there or on their way. In the waiting room only the ones that need you count, not the ones asleep.
+- **Click** anyone (or a session in the list) to read the last thing they said. **More** shows the branch, effort, tokens, your last prompt, the to-do list and recent steps.
+- **Open in Claude** on that card jumps to the session in the Claude desktop app. For a session running in a terminal you get **Copy resume command** instead. Helpers open the session they belong to, because Claude has no link to a single helper.
+- **`2 need you`** at the top goes to the next session that needs you each time you click it. The browser tab shows the same number, for example `(2) Tiny Office`.
+- **The gear** has two extras that are off until you want them: **Labels** (<kbd>L</kbd>) puts what everyone is doing above their heads, and **Latest steps** (<kbd>S</kbd>) lists every step across all sessions as it happens.
 
 ## Usage and cost
 
-**Limits.** The strip shows how much of your 5-hour, weekly and per-model weekly limits (such as Fable's) you have used, and when each one resets. Tiny Office gets them by running Claude Code's own `/usage` command every 5 minutes while the page is open, which uses no tokens. It needs the `claude` command, signed in to your plan:
+The button at the top right shows the limit you are closest to reaching. Click it for the rest.
+
+**Limits.** You see how much of your 5-hour, weekly and per-model weekly limits (such as Fable's) you have used, and when each one resets. Tiny Office gets them by running Claude Code's own `/usage` command every 5 minutes while the page is open, which uses no tokens. It needs the `claude` command, signed in to your plan:
 
 ```bash
 claude auth login
@@ -70,7 +71,7 @@ claude auth login
 
 Being signed in to the desktop app isn't enough, as it keeps its own login. To turn limits off, start Tiny Office with `--no-limits`.
 
-**Tokens and cost.** Each session card, the agent panel and the **Projects** list show tokens used and what they would have cost at today's API prices. If you are on a subscription you don't pay this: it is only a comparison.
+**Tokens and cost.** Below the limits are the tokens each project used and what they would have cost at today's API prices. Click a session for its own. If you are on a subscription you don't pay this: it is only a comparison.
 
 - Helpers count towards their session, and worktrees towards their project.
 - Most tokens are usually cache reads: the conversation so far, read again with every step at a small part of the normal price. Hover a total for the breakdown.
@@ -90,7 +91,7 @@ Some states are educated guesses:
 - A session that finished its turn shows as "your turn" for 20 minutes, then dozes off (idle).
 - A session that ended its turn while a background command runs (say, a timer before it checks on something) waits in the break room until the command finishes, since Claude Code wakes it then. Servers and watchers are told apart by their command and description and don't count, nor does anything still running after an hour.
 - A helper is shown until it reports back, is stopped, or writes nothing for 5 minutes (an hour if it is inside one long command, such as a build).
-- Reasoning effort appears only with recent Claude Code versions, which record it in the log. Older logs show `effort ?`.
+- Reasoning effort appears only with recent Claude Code versions, which record it in the log. For older logs it shows as unknown.
 
 The log format isn't a public API and can change between Claude Code versions. If something looks off, please open an issue.
 
@@ -102,7 +103,7 @@ Claude Code doesn't log when it shows you a permission prompt, so by default Tin
 node server.js --install-hooks
 ```
 
-This adds `PermissionRequest`, `Notification` and `SessionEnd` hooks to `~/.claude/settings.json` (your old file is kept as `settings.json.tiny-office-backup`). Sessions you start afterwards show "Waiting for your OK" the moment a prompt appears, including prompts from helpers, and MCP servers asking you a question show as "Waiting for your answer". The badge at the top says `live · hooks on`.
+This adds `PermissionRequest`, `Notification` and `SessionEnd` hooks to `~/.claude/settings.json` (your old file is kept as `settings.json.tiny-office-backup`). Sessions you start afterwards show "Waiting for your OK" the moment a prompt appears, including prompts from helpers, and MCP servers asking you a question show as "Waiting for your answer". Point at `Live` at the top of the page to check that the hooks are on.
 
 - The hooks run in the background, never block Claude Code and never answer a prompt for you.
 - They write one short line per prompt to `~/.tiny-office/signals/<session>.jsonl`: the event, the tool's name and the time. Never the tool's input. The file is deleted when the session ends.

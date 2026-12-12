@@ -144,9 +144,14 @@ function rect(ctx, x, y, w, h, c) {
   ctx.fillRect(x, y, w, h);
 }
 
-function plaque(ctx, text, cx, y, fg = '#2e2226', bg = '#f6ecd6', edge = '#7a5a44') {
-  const w = measure(text) + 6;
-  const x = Math.round(cx - w / 2);
+/** Where a room's name sign hangs. */
+export function signOf(id) {
+  const r = ROOMS[id];
+  const w = measure(r.label) + 6;
+  return r.top ? { x: r.x + 8, y: 8, w } : { x: Math.round(r.door - w / 2), y: 181, w };
+}
+
+function plaque(ctx, text, x, y, w, fg = '#2e2226', bg = '#f6ecd6', edge = '#7a5a44') {
   box(ctx, x, y, w, 9, bg, edge);
   drawText(ctx, text, x + 3, y + 2, fg);
 }
@@ -239,15 +244,11 @@ export function renderBackground() {
   drawText(ctx, 'EXIT', 18, 149, '#e9ffe9');
 
   // signs
-  for (const r of Object.values(ROOMS)) {
-    if (r.top) {
-      const w = measure(r.label) + 6;
-      plaque(ctx, r.label, r.x + 8 + w / 2, 8);
-    } else if (r === ROOMS.lobby) {
-      plaque(ctx, r.label, r.door, 181, '#ffd23f', '#3a2c33', '#1f171c');
-    } else {
-      plaque(ctx, r.label, r.door, 181, r === ROOMS.ops ? '#bfe8ff' : '#2e2226', r === ROOMS.ops ? '#2b313b' : '#f6ecd6', r === ROOMS.ops ? '#1a1e25' : '#7a5a44');
-    }
+  for (const [id, r] of Object.entries(ROOMS)) {
+    const { x, y, w } = signOf(id);
+    if (r === ROOMS.lobby) plaque(ctx, r.label, x, y, w, '#ffd23f', '#3a2c33', '#1f171c');
+    else if (r === ROOMS.ops) plaque(ctx, r.label, x, y, w, '#bfe8ff', '#2b313b', '#1a1e25');
+    else plaque(ctx, r.label, x, y, w);
   }
 
   drawPlanningWall(ctx);

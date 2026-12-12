@@ -484,6 +484,20 @@ test('servers and watchers are told apart from commands that finish', () => {
   assert.equal(isServerCommand({ command: 'gh run watch 4121 --exit-status', description: 'Wait for the deploy run to finish' }), false);
 });
 
+test('the last message is shown as plain text, not Markdown', () => {
+  const said = (text) => {
+    const s = session();
+    applyRecord(s, prompt('go', 0));
+    applyRecord(s, reply(text, 1));
+    return main(s, 2).lastText;
+  };
+  assert.equal(said('Ready: **[My map](https://example.com/a_b?c=1)**. Run `npm test`.'), 'Ready: My map. Run npm test.');
+  assert.equal(said('## Done\n\n- one\n- **two**\n\n> quoted'), 'Done • one • two quoted');
+  assert.equal(said('```bash\nnode a.js\n```\nand ![shot](x.png)'), 'node a.js and shot');
+  assert.equal(said('snake_case_name, 2 * 3 * 4, a[0] and __init__'), 'snake_case_name, 2 * 3 * 4, a[0] and __init__');
+  assert.equal(said(`[${'x'.repeat(10)}](https://example.com/${'y'.repeat(900)}) end`), 'xxxxxxxxxx end', 'cleaned before it is shortened');
+});
+
 test('model names', () => {
   assert.deepEqual(modelInfo('claude-fable-5-2'), { family: 'fable', label: 'Fable 5.2' });
   assert.deepEqual(modelInfo('claude-sonnet-4-5-20250929'), { family: 'sonnet', label: 'Sonnet 4.5' });
@@ -491,28 +505,23 @@ test('model names', () => {
   assert.equal(modelInfo(null).family, 'unknown');
 });
 
-test('phases: what an agent is busy with, with thinking counted towards the work it belongs to', () => {
-  const phaseAfter = (...recs) => {
+test('rooms: each kind of work has its own, and thinking happens where the work is', () => {
+  const roomAfter = (...recs) => {
     const s = session();
     s.live = true;
     for (const r of recs) applyRecord(s, r);
-    return main(s, 10).phase;
+    return main(s, 10).room;
   };
-  const during = (name, input) => phaseAfter(prompt('go', 0), toolUse('t1', name, input, 9));
-  const thinkingAfter = (name, input) => phaseAfter(prompt('go', 0), toolUse('t1', name, input, 5), toolResult('t1', 6), request(7));
+  const during = (name, input) => roomAfter(prompt('go', 0), toolUse('t1', name, input, 9));
+  const thinkingAfter = (name, input) => roomAfter(prompt('go', 0), toolUse('t1', name, input, 5), toolResult('t1', 6), request(7));
   assert.equal(during('TodoWrite', { todos: [] }), 'planning');
-  assert.equal(during('Read', { file_path: 'a.js' }), 'research');
+  assert.equal(during('Read', { file_path: 'a.js' }), 'library');
   assert.equal(during('Edit', { file_path: 'a.js' }), 'dev');
   assert.equal(during('Bash', { command: 'npm test' }), 'qa');
-  assert.equal(during('Bash', { command: 'git push' }), 'shell');
-  assert.equal(during('AskUserQuestion', {}), 'needs_you');
-  assert.equal(during('Agent', { description: 'x' }), 'waiting');
-  assert.equal(phaseAfter(prompt('go', 0), request(1)), 'research', 'thinking before any work');
+  assert.equal(during('Bash', { command: 'git push' }), 'ops');
+  assert.equal(during('AskUserQuestion', {}), 'lobby');
+  assert.equal(during('Agent', { description: 'x' }), 'break');
+  assert.equal(roomAfter(prompt('go', 0), request(1)), 'planning', 'thinking before any work');
   assert.equal(thinkingAfter('Edit', { file_path: 'a.js' }), 'dev');
-  assert.equal(thinkingAfter('TodoWrite', { todos: [] }), 'planning');
-  assert.equal(phaseAfter(prompt('go', 0), reply('Done.', 5)), 'needs_you');
-  const s = session();
-  applyRecord(s, prompt('go', 0));
-  applyRecord(s, reply('Done.', 1));
-  assert.equal(main(s, constants.NEEDS_YOU_MS / 1000 + 60).phase, 'idle');
+  assert.equal(roomAfter(prompt('go', 0), reply('Done.', 5)), 'lobby');
 });

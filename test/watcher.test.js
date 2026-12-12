@@ -123,13 +123,18 @@ test('an odd app session id never becomes a link', (t) => {
   assert.equal(w.snapshot().sessions[0].link, null);
 });
 
-test('the snapshot counts agents per phase', (t) => {
+test('sessions at work keep their place, and the ones that need you come first', (t) => {
   const { proj, w, cleanup } = setup();
   t.after(cleanup);
-  const use = (name, input) => line({ type: 'assistant', timestamp: iso(1000), message: { content: [{ type: 'tool_use', id: 'x', name, input }], stop_reason: 'tool_use' } });
-  fs.writeFileSync(path.join(proj, 's1.jsonl'), use('Edit', { file_path: 'a.js' }));
-  fs.writeFileSync(path.join(proj, 's2.jsonl'), use('Bash', { command: 'npm test' }));
-  fs.writeFileSync(path.join(proj, 's3.jsonl'), use('AskUserQuestion', {}));
-  tick(w);
-  assert.deepEqual(w.snapshot().phases, { planning: 0, research: 0, dev: 1, qa: 1, shell: 0, waiting: 0, needs_you: 1, idle: 0 });
+  const use = (name, input, ago) => line({ type: 'assistant', timestamp: iso(ago), message: { content: [{ type: 'tool_use', id: name + ago, name, input }], stop_reason: 'tool_use' } });
+  const log = (id, text) => fs.appendFileSync(path.join(proj, `${id}.jsonl`), text);
+  const order = () => { tick(w); return w.snapshot().sessions.map((s) => s.id); };
+  log('old', use('Bash', { command: 'git push' }, 9000));
+  log('mid', use('Agent', { description: 'x' }, 8000));
+  log('new', use('Bash', { command: 'npm test' }, 7000));
+  assert.deepEqual(order(), ['new', 'mid', 'old']);
+  log('old', use('Bash', { command: 'git status' }, 1000));
+  assert.deepEqual(order(), ['new', 'mid', 'old'], 'fresh activity moves nobody');
+  log('mid', use('AskUserQuestion', {}, 500));
+  assert.deepEqual(order(), ['mid', 'new', 'old']);
 });

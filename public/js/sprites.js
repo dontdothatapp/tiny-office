@@ -7,7 +7,6 @@
 //   headset     -> the session's main agent (the one talking to you); helpers have none
 
 export const SESSION_COLORS = ['#4a7bd1', '#d64b4b', '#3fae5a', '#e3b23c', '#8e5bd1', '#e8792b', '#2aa198', '#e0609a', '#ecebe4', '#4b4f5c'];
-export const SESSION_COLOR_NAMES = ['Blue', 'Red', 'Green', 'Mustard', 'Purple', 'Orange', 'Teal', 'Pink', 'White', 'Charcoal'];
 
 const OUTFITS = { fable: 'suit', opus: 'hoodie', sonnet: 'polo', haiku: 'tee' };
 export const EFFORT_LEVEL = { low: 0, medium: 1, high: 2, xhigh: 3, max: 4 };

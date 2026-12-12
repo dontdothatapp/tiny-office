@@ -54,7 +54,7 @@ test('the state carries usage per session and project, and totals survive a rest
   assert.equal(s.usage.total.tokens, 1010);
   assert.equal('sessions' in s.usage, false, 'only sessions on screen are sent');
   assert.equal(s.limits.status, 'off');
-  assert.equal(s.phases.needs_you, 1);
+  assert.equal(s.sessions[0].status, 'needs_you');
   if (process.platform === 'win32') return; // no clean shutdown signal there
   await a.stop();
   fs.rmSync(log);
