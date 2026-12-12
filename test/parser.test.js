@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createSession, applyRecord, applyMeta, applySignal, deriveSession, helperForgettable, constants } = require('../lib/parser');
-const { classifyTool, modelInfo } = require('../lib/classify');
+const { classifyTool, isServerCommand, modelInfo } = require('../lib/classify');
 
 const T0 = Date.parse('2026-01-01T10:00:00Z');
 const at = (sec) => new Date(T0 + sec * 1000).toISOString();
@@ -376,6 +376,93 @@ test('hooks: a prompt left open by a session that has exited does not wait forev
   assert.notEqual(main(s, 120).label.startsWith('Waiting for your OK'), true);
 });
 
+// A background command: its tool returns at once with a task id, and a
+// notification arrives in the main transcript when the command ends.
+const resultText = (id, text, sec) => ({ type: 'user', timestamp: at(sec), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text }] } });
+const shellNote = (taskId, toolUseId, status, sec) =>
+  prompt(`<task-notification>\n<task-id>${taskId}</task-id>\n<tool-use-id>${toolUseId}</tool-use-id>\n<status>${status}</status>\n<summary>Background command completed</summary>\n</task-notification>`, sec);
+const STARTED_BG = 'Command running in background with ID: bg1. Output is being written to: /tmp/x/tasks/bg1.output. You will be notified when it completes.';
+function withBackgroundCommand(input) {
+  const s = session();
+  s.live = true;
+  applyRecord(s, prompt('go', 0));
+  applyRecord(s, request(0));
+  applyRecord(s, toolUse('b1', 'Bash', { run_in_background: true, ...input }, 1));
+  applyRecord(s, resultText('b1', STARTED_BG, 1));
+  applyRecord(s, reply("I'll check back in about 90 seconds.", 2));
+  return s;
+}
+
+test('a background command keeps the main agent waiting after its turn ends, until it finishes', () => {
+  const s = withBackgroundCommand({ command: 'sleep 90; echo "timer done"', description: 'Wait 90 seconds before checking again' });
+  const m = main(s, 30);
+  assert.equal(m.status, 'waiting_helpers');
+  assert.equal(m.room, 'break');
+  assert.equal(m.label, 'Waiting on “Wait 90 seconds before checking again”');
+  assert.equal(deriveSession(s, T0 + 30000).status, 'waiting_helpers');
+  applyRecord(s, shellNote('bg1', 'b1', 'completed', 91));
+  applyRecord(s, request(91)); // the notification wakes the agent
+  assert.equal(main(s, 92).status, 'thinking');
+  applyRecord(s, reply('All four are ready.', 95));
+  assert.equal(main(s, 96).status, 'needs_you');
+});
+
+test('commands moved to the background and Monitor watches count too; a Monitor event is not its end', () => {
+  const s = session();
+  s.live = true;
+  applyRecord(s, prompt('go', 0));
+  applyRecord(s, toolUse('b1', 'Bash', { command: 'npm run build' }, 1));
+  applyRecord(s, resultText('b1', 'Command did not finish within its 120s timeout and was moved to the background (ID: bg1). You will be notified when it completes.', 121));
+  applyRecord(s, toolUse('m1', 'Monitor', { command: 'tail -f build.log | grep DONE', description: 'build finished' }, 122));
+  applyRecord(s, resultText('m1', 'Monitor started (task mon1, expires in 30m unless the source ends first). You will be notified on each event.', 122));
+  applyRecord(s, reply('Waiting for the build.', 123));
+  assert.equal(main(s, 130).label, 'Waiting on 2 background commands');
+  applyRecord(s, prompt('<task-notification>\n<task-id>mon1</task-id>\n<summary>Monitor event: "build finished"</summary>\n<event>step 3 of 5</event>\n</task-notification>', 140));
+  assert.equal(main(s, 141).label, 'Waiting on 2 background commands');
+  applyRecord(s, shellNote('bg1', 'b1', 'completed', 150));
+  assert.equal(main(s, 151).label, 'Waiting on “build finished”');
+  applyRecord(s, prompt('<task-notification>\n<task-id>mon1</task-id>\n<summary>Monitor event: "build finished"</summary>\n<event>[Monitor expired after 30m with 1 events delivered. Re-arm it if you still need the watch.]</event>\n</task-notification>', 1922));
+  assert.notEqual(main(s, 1923).status, 'waiting_helpers'); // well within the hour, so the expiry ended it
+});
+
+test('a background server, an exited session or a very old command does not hold up your turn', () => {
+  let s = withBackgroundCommand({ command: 'python3 -m http.server 8000 --bind 127.0.0.1', description: 'Serve the game locally on port 8000' });
+  assert.equal(main(s, 30).status, 'needs_you');
+  s = withBackgroundCommand({ command: 'cd web && npm run dev' });
+  assert.equal(main(s, 30).status, 'needs_you');
+  s = withBackgroundCommand({ command: 'tools/run_tests.sh > out.txt', description: 'Run the full test suite' });
+  assert.equal(main(s, 30).status, 'waiting_helpers');
+  s.live = false; // the session's process exited, and its background commands with it
+  assert.equal(main(s, 30).status, 'needs_you');
+  s.live = true;
+  assert.notEqual(main(s, 1 + constants.LONG_TOOL_MS / 1000 + 1).status, 'waiting_helpers');
+});
+
+test('stopping a background command, or the turn, hands the turn back to you', () => {
+  let s = withBackgroundCommand({ command: 'tools/run_tests.sh' });
+  applyRecord(s, prompt('never mind, stop it', 10));
+  applyRecord(s, toolUse('k1', 'TaskStop', { task_id: 'bg1' }, 11));
+  applyRecord(s, toolResult('k1', 11));
+  applyRecord(s, reply('Stopped.', 12));
+  assert.equal(main(s, 13).status, 'needs_you');
+
+  s = session();
+  s.live = true;
+  applyRecord(s, prompt('go', 0));
+  applyRecord(s, toolUse('b1', 'Bash', { command: 'tools/run_tests.sh', run_in_background: true }, 1));
+  applyRecord(s, resultText('b1', STARTED_BG, 1));
+  applyRecord(s, prompt('[Request interrupted by user]', 2));
+  assert.equal(main(s, 3).label, 'Stopped. Waiting for you');
+
+  s = session(); // a command that failed to start is not running
+  s.live = true;
+  applyRecord(s, prompt('go', 0));
+  applyRecord(s, toolUse('b1', 'Bash', { command: 'tools/run_tests.sh', run_in_background: true }, 1));
+  applyRecord(s, toolResult('b1', 1, true));
+  applyRecord(s, reply('That failed.', 2));
+  assert.equal(main(s, 3).status, 'needs_you');
+});
+
 test('classifier covers the common tools', () => {
   assert.equal(classifyTool('Bash', { command: 'git push origin main' }).room, 'ops');
   assert.equal(classifyTool('Bash', { command: 'ls -la' }).room, 'library');
@@ -387,9 +474,45 @@ test('classifier covers the common tools', () => {
   assert.equal(classifyTool('ExitPlanMode', {}).needsUser, true);
 });
 
+test('servers and watchers are told apart from commands that finish', () => {
+  assert.equal(isServerCommand({ command: 'python3 -m http.server 8765 --bind 127.0.0.1' }), true);
+  assert.equal(isServerCommand({ command: 'cd web && PORT=3721 npm run dev > log.txt 2>&1' }), true);
+  assert.equal(isServerCommand({ command: 'node build/index.js', description: 'Start the throwaway server on port 3721' }), true);
+  assert.equal(isServerCommand({ command: 'xcrun simctl launch --console-pty booted com.example.app' }), true);
+  assert.equal(isServerCommand({ command: 'sleep 90; echo "timer done"', description: 'Wait 90 seconds before checking again' }), false);
+  assert.equal(isServerCommand({ command: 'npm run build && vite build' }), false);
+  assert.equal(isServerCommand({ command: 'gh run watch 4121 --exit-status', description: 'Wait for the deploy run to finish' }), false);
+});
+
 test('model names', () => {
   assert.deepEqual(modelInfo('claude-fable-5-2'), { family: 'fable', label: 'Fable 5.2' });
   assert.deepEqual(modelInfo('claude-sonnet-4-5-20250929'), { family: 'sonnet', label: 'Sonnet 4.5' });
   assert.deepEqual(modelInfo('claude-opus-5-5[1m]'), { family: 'opus', label: 'Opus 5.5' });
   assert.equal(modelInfo(null).family, 'unknown');
+});
+
+test('phases: what an agent is busy with, with thinking counted towards the work it belongs to', () => {
+  const phaseAfter = (...recs) => {
+    const s = session();
+    s.live = true;
+    for (const r of recs) applyRecord(s, r);
+    return main(s, 10).phase;
+  };
+  const during = (name, input) => phaseAfter(prompt('go', 0), toolUse('t1', name, input, 9));
+  const thinkingAfter = (name, input) => phaseAfter(prompt('go', 0), toolUse('t1', name, input, 5), toolResult('t1', 6), request(7));
+  assert.equal(during('TodoWrite', { todos: [] }), 'planning');
+  assert.equal(during('Read', { file_path: 'a.js' }), 'research');
+  assert.equal(during('Edit', { file_path: 'a.js' }), 'dev');
+  assert.equal(during('Bash', { command: 'npm test' }), 'qa');
+  assert.equal(during('Bash', { command: 'git push' }), 'shell');
+  assert.equal(during('AskUserQuestion', {}), 'needs_you');
+  assert.equal(during('Agent', { description: 'x' }), 'waiting');
+  assert.equal(phaseAfter(prompt('go', 0), request(1)), 'research', 'thinking before any work');
+  assert.equal(thinkingAfter('Edit', { file_path: 'a.js' }), 'dev');
+  assert.equal(thinkingAfter('TodoWrite', { todos: [] }), 'planning');
+  assert.equal(phaseAfter(prompt('go', 0), reply('Done.', 5)), 'needs_you');
+  const s = session();
+  applyRecord(s, prompt('go', 0));
+  applyRecord(s, reply('Done.', 1));
+  assert.equal(main(s, constants.NEEDS_YOU_MS / 1000 + 60).phase, 'idle');
 });

@@ -7,12 +7,20 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { Watcher } = require('./lib/watcher');
+const { Ledger } = require('./lib/ledger');
+const { limitsFromClaude, configFileOf } = require('./lib/limits');
 const hooks = require('./lib/hooks');
 
+const DEFAULT_CLAUDE_DIR = path.join(os.homedir(), '.claude');
+const COUNT_EVERY_MS = 5000;
+const SAVE_EVERY_MS = 60 * 1000;
+const LIMITS_CHECK_MS = 30 * 1000; // how often we check whether it is time to ask again
+
 function parseArgs(argv) {
-  const opts = { port: 4317, host: '127.0.0.1', claudeDir: path.join(os.homedir(), '.claude'), windowMin: 30, demo: false, open: false };
+  const opts = { port: 4317, host: '127.0.0.1', claudeDir: DEFAULT_CLAUDE_DIR, windowMin: 30, demo: false, open: false, limits: true };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => argv[++i];
@@ -21,6 +29,7 @@ function parseArgs(argv) {
     else if (a === '--window') opts.windowMin = Number(next());
     else if (a === '--demo') opts.demo = true;
     else if (a === '--open') opts.open = true;
+    else if (a === '--no-limits') opts.limits = false;
     else if (a === '--install-hooks') opts.installHooks = true;
     else if (a === '--uninstall-hooks') opts.uninstallHooks = true;
     else if (a === '--help' || a === '-h') opts.help = true;
@@ -38,6 +47,7 @@ Usage: node server.js [options]
   --claude-dir <dir>  Claude Code data folder (default ~/.claude)
   --demo              Show made-up sessions instead of your real ones
   --open              Open the office in your browser
+  --no-limits         Don't ask Claude Code for your usage limits
 
 Optional, for exact "waiting for your OK" (see the README):
   --install-hooks     Add Tiny Office's hooks to ~/.claude/settings.json
@@ -62,6 +72,13 @@ function runHookSetup(opts) {
     console.error(`\n  ${e.message}\n`);
     process.exitCode = 1;
   }
+}
+
+// Where the token totals are kept. Each Claude folder has its own file.
+function usageFile(claudeDir) {
+  const dir = path.resolve(claudeDir);
+  const tag = dir === DEFAULT_CLAUDE_DIR ? '' : `-${crypto.createHash('sha256').update(dir).digest('hex').slice(0, 12)}`;
+  return path.join(hooks.officeHome(), `usage${tag}.json`);
 }
 
 const TYPES = {
@@ -93,11 +110,18 @@ function main() {
 
   const watcher = new Watcher({ claudeDir, windowMs: opts.windowMin * 60 * 1000, officeHome: demo ? null : hooks.officeHome() });
   watcher.on('error', (e) => console.error('[tiny-office] watcher error:', e.message));
+  const ledger = demo
+    ? new Ledger({ claudeDir })
+    : new Ledger({ claudeDir, stateFile: usageFile(claudeDir), pricesFile: configFileOf(claudeDir) });
+  const limits = demo ? demo.limits : limitsFromClaude({ claudeDir, cwd: hooks.officeHome(), off: !opts.limits });
   const clients = new Set();
   let pending = null;
 
   function payload() {
-    return JSON.stringify({ ...watcher.snapshot(), demo: !!demo });
+    const { sessions: perSession, ...usage } = ledger.snapshot();
+    const office = watcher.snapshot();
+    for (const s of office.sessions) s.usage = perSession[s.id] || null;
+    return JSON.stringify({ ...office, usage, limits: limits.snapshot(), demo: !!demo });
   }
 
   function broadcast() {
@@ -107,12 +131,32 @@ function main() {
     for (const res of clients) res.write(data);
   }
 
-  watcher.on('change', () => {
+  function broadcastSoon() {
     if (!pending) pending = setTimeout(broadcast, 200);
-  });
+  }
+  watcher.on('change', broadcastSoon);
   setInterval(broadcast, 4000).unref(); // time-based changes (idle, "for 3m", ...)
   setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 20000).unref();
   watcher.start();
+
+  async function countTokens() {
+    const before = ledger.snapshot();
+    try {
+      await ledger.scan();
+    } catch (e) {
+      console.error('[tiny-office] could not count tokens:', e.message);
+    }
+    if (ledger.snapshot() !== before) broadcastSoon();
+    setTimeout(countTokens, COUNT_EVERY_MS).unref();
+  }
+  countTokens();
+  setInterval(() => ledger.save(), SAVE_EVERY_MS).unref();
+
+  // Limits are only fetched while someone has the office open.
+  async function checkLimits() {
+    if (clients.size && (await limits.maybeRefresh())) broadcastSoon();
+  }
+  setInterval(checkLimits, LIMITS_CHECK_MS).unref();
 
   const publicDir = path.join(__dirname, 'public');
   const allowedHosts = new Set([`localhost:${opts.port}`, `127.0.0.1:${opts.port}`, `[::1]:${opts.port}`]);
@@ -143,6 +187,7 @@ function main() {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
       res.write(`event: state\ndata: ${payload()}\n\n`);
       clients.add(res);
+      checkLimits();
       req.on('close', () => clients.delete(res));
       return;
     }
@@ -174,6 +219,7 @@ function main() {
   });
 
   const shutdown = () => {
+    ledger.save();
     if (demo) demo.stop();
     process.exit(0);
   };

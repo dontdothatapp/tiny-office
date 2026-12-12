@@ -83,3 +83,53 @@ test('long-finished helpers are dropped from memory until their file grows', (t)
   assert.equal(h.status, 'working');
   assert.equal(h.type, 'Explore', 'meta read again');
 });
+
+// A running session, as Claude Code lists it in ~/.claude/sessions (our own pid, so it counts as alive).
+function goLive(dir, info) {
+  fs.mkdirSync(path.join(dir, 'sessions'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'sessions', '1.json'), JSON.stringify({ pid: process.pid, sessionId: 's1', ...info }));
+}
+const hello = (cwd) => line({ type: 'user', timestamp: iso(1000), cwd, message: { content: 'hi' } });
+
+test('a desktop app session links to the app, also after its process has exited', (t) => {
+  const { dir, proj, w, cleanup } = setup();
+  t.after(cleanup);
+  fs.writeFileSync(path.join(proj, 's1.jsonl'), hello('/home/demo/app'));
+  goLive(dir, { entrypoint: 'claude-desktop', hostSessionId: 'local_00000000-0000-4000-8000-000000000001' });
+  tick(w);
+  const href = 'claude://claude.ai/epitaxy/local_00000000-0000-4000-8000-000000000001';
+  assert.deepEqual(w.snapshot().sessions[0].link, { href });
+  fs.rmSync(path.join(dir, 'sessions', '1.json'));
+  tick(w);
+  assert.equal(w.snapshot().sessions[0].live, false);
+  assert.deepEqual(w.snapshot().sessions[0].link, { href });
+});
+
+test('a terminal session gets a resume command, with its folder quoted', { skip: process.platform === 'win32' }, (t) => {
+  const { dir, proj, w, cleanup } = setup();
+  t.after(cleanup);
+  fs.writeFileSync(path.join(proj, 's1.jsonl'), hello("/home/demo/it's $(here)"));
+  goLive(dir, { entrypoint: 'cli' });
+  tick(w);
+  assert.deepEqual(w.snapshot().sessions[0].link, { command: `cd '/home/demo/it'\\''s $(here)' && claude --resume s1` });
+});
+
+test('an odd app session id never becomes a link', (t) => {
+  const { dir, proj, w, cleanup } = setup();
+  t.after(cleanup);
+  fs.writeFileSync(path.join(proj, 's1.jsonl'), hello(undefined));
+  goLive(dir, { hostSessionId: 'local_1/../../evil?x="onclick' });
+  tick(w);
+  assert.equal(w.snapshot().sessions[0].link, null);
+});
+
+test('the snapshot counts agents per phase', (t) => {
+  const { proj, w, cleanup } = setup();
+  t.after(cleanup);
+  const use = (name, input) => line({ type: 'assistant', timestamp: iso(1000), message: { content: [{ type: 'tool_use', id: 'x', name, input }], stop_reason: 'tool_use' } });
+  fs.writeFileSync(path.join(proj, 's1.jsonl'), use('Edit', { file_path: 'a.js' }));
+  fs.writeFileSync(path.join(proj, 's2.jsonl'), use('Bash', { command: 'npm test' }));
+  fs.writeFileSync(path.join(proj, 's3.jsonl'), use('AskUserQuestion', {}));
+  tick(w);
+  assert.deepEqual(w.snapshot().phases, { planning: 0, research: 0, dev: 1, qa: 1, shell: 0, waiting: 0, needs_you: 1, idle: 0 });
+});

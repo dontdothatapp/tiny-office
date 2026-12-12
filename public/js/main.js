@@ -28,9 +28,16 @@ const els = {
   mode: document.getElementById('mode'),
   legend: document.getElementById('legend'),
   btnLabels: document.getElementById('btn-labels'),
+  btnSteps: document.getElementById('btn-steps'),
   btnLegend: document.getElementById('btn-legend'),
   favicon: document.getElementById('favicon'),
   feed: document.getElementById('feed'),
+  feedWrap: document.getElementById('feed-wrap'),
+  stats: document.getElementById('stats'),
+  phases: document.getElementById('phases'),
+  limits: document.getElementById('limits'),
+  total: document.getElementById('total'),
+  projects: document.getElementById('projects'),
 };
 
 document.getElementById('logo').appendChild(textCanvas('TINY OFFICE', '#ffb84d', 3, '#5a3418'));
@@ -47,6 +54,9 @@ let scale = 2;
 let selectedKey = null;
 let hoverKey = null;
 let showLabels = localStorage.getItem('tiny-office:labels') === '1';
+let showSteps = localStorage.getItem('tiny-office:steps') === '1';
+let showAllProjects = false;
+let copiedKey = null; // the agent whose resume command was just copied
 const actors = new Map();
 
 // ---------------------------------------------------------------- helpers
@@ -63,6 +73,49 @@ function ago(ts) {
   return `${h}h ${m % 60}m`;
 }
 
+function until(ts) {
+  const m = Math.max(1, Math.round((ts - serverNow()) / 60000));
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `${h}h ${m % 60}m` : `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
+function tokenCount(n) {
+  for (const [size, unit] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']]) {
+    if (n < size * 0.9995) continue;
+    const x = n / size;
+    return (x >= 99.95 ? Math.round(x) : x.toFixed(1)) + unit;
+  }
+  return String(n);
+}
+
+// An API price. A plus sign means some tokens came from a model we have no price for.
+function money(u) {
+  const usd = u.usd >= 100 ? Math.round(u.usd).toLocaleString('en-US') : u.usd.toFixed(2);
+  return `$${u.usd > 0 && u.usd < 0.01 ? '0.01' : usd}${u.unpriced.length ? '+' : ''}`;
+}
+
+function usageTitle(u) {
+  const parts = [['input', u.input], ['output', u.output], ['cache writes', u.cacheWrite], ['cache reads', u.cacheRead]];
+  const missing = u.unpriced.length ? `\nNot priced: ${u.unpriced.join(', ')}` : '';
+  return `${parts.map(([k, n]) => `${tokenCount(n)} ${k}`).join(', ')}\nCost at API prices${missing}`;
+}
+
+// Replace an element's content only when it changed, keeping keyboard focus and scroll position.
+function setHTML(el, html) {
+  if (el._html === html) return;
+  const focused = el.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
+  const scroll = [...el.querySelectorAll('[data-scroll]')].map((x) => [x.dataset.scroll, x.scrollTop]);
+  el.innerHTML = html;
+  el._html = html;
+  for (const [key, top] of scroll) {
+    const x = [...el.querySelectorAll('[data-scroll]')].find((y) => y.dataset.scroll === key);
+    if (x) x.scrollTop = top;
+  }
+  const again = focused && el.querySelector(`[data-focus="${focused}"]`);
+  if (again) again.focus({ preventScroll: true });
+}
+
 function agentName(ag, sess) {
   if (ag.isMain) return 'Main agent';
   const t = ag.type === 'general-purpose' ? 'Helper' : ag.type || 'Helper';
@@ -77,7 +130,7 @@ const STATUS_TEXT = {
   needs_you: 'Your turn',
   working: 'Working',
   thinking: 'Working',
-  waiting_helpers: 'Waiting on helpers',
+  waiting_helpers: 'Waiting',
   idle: 'Idle',
   done: 'Done',
 };
@@ -378,29 +431,118 @@ function selectedActor() {
   return selectedKey ? actors.get(selectedKey) : null;
 }
 
+// The page is redrawn every few seconds. Hold that while a button is pressed, or the
+// click would land on an element that has just been replaced.
+let pressedAt = 0;
+window.addEventListener('pointerdown', () => { pressedAt = performance.now(); }, true);
+for (const type of ['pointerup', 'pointercancel', 'blur']) {
+  window.addEventListener(type, (ev) => {
+    // An element losing focus is part of pressing a button, not the end of it.
+    if (!pressedAt || (type === 'blur' && ev.target !== window)) return;
+    setTimeout(() => {
+      pressedAt = 0;
+      renderChrome();
+    }, 0);
+  }, true);
+}
+
 function renderChrome() {
+  if (pressedAt && performance.now() - pressedAt < 3000) return;
   const sessions = state.sessions;
   const needs = sessions.filter((s) => s.status === 'needs_you').length;
-  const working = sessions.filter((s) => s.status === 'working').length;
-  const waiting = sessions.filter((s) => s.status === 'waiting_helpers').length;
-  const idle = sessions.filter((s) => s.status === 'idle').length;
   const helpers = sessions.reduce((n, s) => n + s.agents.filter((a) => !a.isMain && a.status !== 'done').length, 0);
   const chips = [];
   if (needs) chips.push(`<span class="chip needs"><b>${needs}</b> need${needs === 1 ? 's' : ''} you</span>`);
-  chips.push(`<span class="chip"><b>${working}</b> working</span>`);
-  if (waiting) chips.push(`<span class="chip"><b>${waiting}</b> waiting on helpers</span>`);
-  if (idle) chips.push(`<span class="chip"><b>${idle}</b> idle</span>`);
   chips.push(`<span class="chip"><b>${sessions.length}</b> session${sessions.length === 1 ? '' : 's'} · <b>${helpers}</b> helper${helpers === 1 ? '' : 's'}</span>`);
   els.chips.innerHTML = chips.join('');
   els.empty.hidden = sessions.length > 0;
   document.title = needs ? `(${needs}) Tiny Office` : 'Tiny Office';
   updateFavicon(needs);
+  renderStats();
   renderInspector();
   renderSessions();
-  renderFeed();
+  renderProjects();
+  if (showSteps) renderFeed();
   if (!els.legend.hidden) renderLegend();
 }
 
+// ---------------------------------------------------------------- overview
+const PHASES = [
+  ['planning', 'Planning', 'clipboard', 'Writing plans and to-do lists, loading skills'],
+  ['research', 'Researching', 'book', 'Reading, searching, and thinking before any work'],
+  ['dev', 'Developing', 'pencil', 'Editing and writing files'],
+  ['qa', 'Testing', 'flask', 'Tests, builds, linters and browser checks'],
+  ['shell', 'Shell & git', 'terminal', 'Other commands, git, deploys and integrations'],
+  ['waiting', 'Waiting', 'hourglass', 'Waiting for helpers or a background command'],
+  ['needs_you', 'Needs you', 'exclaim', 'Finished, asking a question, or waiting for your OK'],
+  ['idle', 'Idle', 'zzz', 'Finished a while ago'],
+];
+
+const LIMITS_TEXT = {
+  loading: 'Checking your usage limits…',
+  signed_out: 'To show your usage limits, sign in to Claude Code in a terminal: <code>claude auth login</code>',
+  missing: 'To show your usage limits, Tiny Office needs the <code>claude</code> command. It isn’t installed, or not on your PATH.',
+  error: 'Couldn’t get your usage limits. Trying again in a few minutes.',
+};
+
+function limitMeter(w) {
+  const known = w.percent != null;
+  const pct = known ? Math.max(0, Math.min(100, w.percent)) : 0;
+  const level = pct >= 90 ? 'high' : pct >= 75 ? 'mid' : '';
+  const reset = !known ? 'just reset' : w.resetsAt ? `resets in ${until(w.resetsAt)}` : '';
+  const when = w.resetsAt ? new Date(w.resetsAt).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  return `<div class="limit ${level}" title="${esc(known && when ? `Resets ${when}` : '')}">
+    <div class="limit-top"><span>${esc(w.label)}</span><b>${known ? `${Math.round(w.percent)}%` : '–'}</b></div>
+    <div class="bar" role="meter" aria-label="${esc(w.label)} limit used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct}%"></i></div>
+    <div class="limit-reset">${reset}</div>
+  </div>`;
+}
+
+function renderStats() {
+  const counts = state.phases || {};
+  setHTML(els.phases, PHASES.map(([key, label, icon, title]) => {
+    const n = counts[key] || 0;
+    return `<li class="phase ${key} ${n ? '' : 'none'}" title="${esc(title)}"><img class="ico" alt="" src="${iconURL(icon)}"><b>${n}</b><span>${esc(label)}</span></li>`;
+  }).join(''));
+
+  const lim = state.limits || { status: 'off', windows: [] };
+  els.limits.hidden = lim.status === 'off' || (lim.status === 'ok' && !lim.windows.length);
+  const old = lim.status === 'ok' && serverNow() - lim.fetchedAt > 10 * 60 * 1000;
+  els.limits.classList.toggle('message', lim.status !== 'ok');
+  setHTML(els.limits, lim.status === 'ok'
+    ? lim.windows.map(limitMeter).join('') + (old ? `<p class="limits-old">Limits as of ${ago(lim.fetchedAt)} ago</p>` : '')
+    : `<p>${LIMITS_TEXT[lim.status] || ''}</p>`);
+
+  const u = state.usage;
+  if (!u || !u.ready) {
+    setHTML(els.total, 'Counting the tokens in your session logs…');
+    return;
+  }
+  const since = u.since ? ` since ${new Date(u.since).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}` : '';
+  els.total.title = usageTitle(u.total);
+  setHTML(els.total, `All projects${esc(since)}: <b>${tokenCount(u.total.tokens)}</b> tokens, <b>${money(u.total)}</b> at API prices`);
+}
+
+function renderProjects() {
+  const list = (state.usage && state.usage.projects) || [];
+  if (!list.length) {
+    setHTML(els.projects, '');
+    return;
+  }
+  const shown = showAllProjects ? list : list.slice(0, 5);
+  const most = list[0].usd || 1;
+  const rows = shown.map((p) => `<li title="${esc((p.dir ? p.dir + '\n' : '') + usageTitle(p))}">
+      <span class="p-name">${esc(p.name)}</span><span class="p-cost">${money(p)}</span>
+      <div class="bar"><i style="width:${Math.max(1, (p.usd / most) * 100)}%"></i></div>
+      <span class="p-meta">${tokenCount(p.tokens)} tokens · ${p.sessions} session${p.sessions === 1 ? '' : 's'}</span></li>`).join('');
+  const more = list.length > 5
+    ? `<button class="btn" data-all-projects data-focus="all-projects" aria-expanded="${showAllProjects}">${showAllProjects ? 'Show fewer' : `Show all ${list.length}`}</button>`
+    : '';
+  setHTML(els.projects, `<h2 class="section-title">Projects</h2><ol>${rows}</ol>${more}
+    <p class="p-note">What the tokens would cost at Anthropic’s API prices. A subscription isn’t billed this way.</p>`);
+}
+
+// ---------------------------------------------------------------- latest steps
 let feedNewest = 0;
 function renderFeed() {
   const items = [];
@@ -462,6 +604,7 @@ function renderSessions() {
     html.push(`<article class="card ${s.status}" style="--c:${c}" data-session="${esc(s.id)}">
       <div class="card-head" data-key="${esc(s.id)}:main"><div class="card-title">${esc(s.title)}</div><span class="pill ${s.status}">${STATUS_TEXT[s.status] || s.status}</span></div>
       <div class="card-meta">${meta}</div>
+      ${s.usage ? `<div class="card-meta" title="${esc(usageTitle(s.usage))}">${tokenCount(s.usage.tokens)} tokens · ${money(s.usage)} at API prices</div>` : ''}
       ${s.lastPrompt ? `<p class="prompt">“${esc(s.lastPrompt)}”</p>` : ''}
       ${todoHtml}
       <ul class="agents">${agents}</ul>
@@ -481,16 +624,17 @@ const seenCards = new Set();
 function renderInspector() {
   const a = selectedActor();
   if (!a || !a.agent) {
-    els.inspector.innerHTML = state.sessions.length
-      ? '<p class="hint">Click anyone in the office (or in the list) to see what they are doing.</p>'
-      : '';
+    setHTML(els.inspector, state.sessions.length
+      ? '<p class="hint">Click anyone in the office (or in the list) to see what they are doing and open their session.</p>'
+      : '');
     return;
   }
   const ag = a.agent;
   const s = a.session;
   const todos = ag.isMain ? (s.todos || []).filter((t) => t.status !== 'deleted') : [];
   const hist = [...(ag.history || [])].reverse().slice(0, 14);
-  els.inspector.innerHTML = `
+  const u = s.usage;
+  setHTML(els.inspector, `
     <h2 class="section-title">Selected</h2>
     <div class="insp" style="--c:${sessionColor(s)}">
       <div class="insp-head">
@@ -503,14 +647,31 @@ function renderInspector() {
           <div class="insp-doing doing ${ag.status}"><img class="ico" alt="" src="${iconURL(ag.status === 'thinking' ? 'dots' : ag.icon)}"> ${esc(ag.label)} <time>for ${ago(ag.since)}</time></div>
           <div class="insp-sub">${ag.room ? 'In the ' + esc(ROOM_TITLES[ag.room].toLowerCase()) : 'Heading out'}</div>
         </div>
-        <button class="insp-close" data-close title="Close (Esc)">×</button>
+        <button class="insp-close" data-close data-focus="close" aria-label="Close" title="Close (Esc)">×</button>
       </div>
+      ${openAction(a)}
       ${ag.lastText ? `<h5>Last said</h5><p class="said">${esc(ag.lastText)}</p>` : ''}
       ${todos.length ? `<h5>To-dos</h5><ul class="todo-list">${todos.map((t) => `<li class="${esc(t.status)}">${esc(t.content)}</li>`).join('')}</ul>` : ''}
-      ${hist.length ? `<h5>Recent steps</h5><ul class="timeline">${hist
+      ${hist.length ? `<h5>Recent steps</h5><ul class="timeline" data-scroll="${esc(a.key)}">${hist
         .map((h) => `<li class="${h.result === 'error' ? 'err' : ''}"><img class="ico" alt="" src="${iconURL(h.icon)}"><span class="what">${esc(h.label)}${h.result ? `<span class="res ${h.result}">${h.result === 'ok' ? '✓' : '✗'}</span>` : ''}</span><span class="ago">${ago(h.ts)}</span></li>`)
         .join('')}</ul>` : ''}
-    </div>`;
+      ${u ? `<h5>Session usage${s.agents.length > 1 ? ', helpers included' : ''}</h5>
+        <dl class="usage">${[['Input', u.input], ['Output', u.output], ['Cache writes', u.cacheWrite], ['Cache reads', u.cacheRead]].map(([k, n]) => `<dt>${k}</dt><dd>${tokenCount(n)}</dd>`).join('')}
+        <dt class="sum">Total tokens</dt><dd class="sum">${tokenCount(u.tokens)}</dd><dt class="sum">At API prices</dt><dd class="sum">${money(u)}</dd></dl>` : ''}
+    </div>`);
+}
+
+// The way to the agent's session: a link into the Claude app, or a command for the terminal.
+function openAction(a) {
+  const { link } = a.session;
+  if (!link) return '';
+  const helper = !a.agent.isMain;
+  if (link.href) {
+    return `<div class="insp-open"><a class="btn go" data-focus="open" href="${esc(link.href)}">Open in Claude</a>${helper ? '<span>Opens the session this helper works for</span>' : ''}</div>`;
+  }
+  const copied = copiedKey === a.key;
+  return `<div class="insp-open"><button class="btn go" data-copy data-focus="open" title="${esc(link.command)}">${copied ? 'Copied' : 'Copy resume command'}</button>
+    <span>${copied ? 'Paste it into a terminal' : helper ? 'Reopens the session this helper works for' : 'Reopens this session in a terminal'}</span></div>`;
 }
 
 function renderLegend() {
@@ -537,7 +698,7 @@ function renderLegend() {
       <dt>Dev floor</dt><dd>editing and writing files</dd>
       <dt>QA lab</dt><dd>tests, builds, linters, browser checks</dd>
       <dt>Server room</dt><dd>shell commands, git, deploys, integrations</dd>
-      <dt>Break room</dt><dd>waiting for helpers to report back</dd>
+      <dt>Break room</dt><dd>waiting for helpers or background commands</dd>
       <dt>Waiting for you</dt><dd>finished, asking a question, or needs your OK</dd>
     </dl>
     <p>Speech bubbles show the current tool. A yellow bubble means the session needs you.</p>`;
@@ -627,9 +788,39 @@ els.feed.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-key]');
   if (el && actors.has(el.dataset.key)) select(el.dataset.key);
 });
-els.inspector.addEventListener('click', (ev) => {
+els.inspector.addEventListener('click', async (ev) => {
   if (ev.target.closest('[data-close]')) select(null);
+  const a = selectedActor();
+  if (!a || !ev.target.closest('[data-copy]')) return;
+  try {
+    await navigator.clipboard.writeText(a.session.link.command);
+  } catch (_) {
+    window.prompt('Copy this command:', a.session.link.command); // the browser refused clipboard access
+    return;
+  }
+  copiedKey = a.key;
+  renderInspector();
+  setTimeout(() => {
+    if (copiedKey !== a.key) return;
+    copiedKey = null;
+    renderInspector();
+  }, 2500);
 });
+els.projects.addEventListener('click', (ev) => {
+  if (!ev.target.closest('[data-all-projects]')) return;
+  showAllProjects = !showAllProjects;
+  renderProjects();
+});
+
+function setSteps(on) {
+  showSteps = on;
+  localStorage.setItem('tiny-office:steps', on ? '1' : '0');
+  els.btnSteps.setAttribute('aria-pressed', String(on));
+  els.feedWrap.hidden = !on;
+  if (on) renderFeed();
+  resize();
+}
+els.btnSteps.addEventListener('click', () => setSteps(!showSteps));
 
 function setLabels(on) {
   showLabels = on;
@@ -650,7 +841,9 @@ window.addEventListener('keydown', (ev) => {
     if (!els.legend.hidden) setLegend(false);
     else select(null);
   }
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   if (ev.key === 'l' || ev.key === 'L') setLabels(!showLabels);
+  if (ev.key === 's' || ev.key === 'S') setSteps(!showSteps);
   if (ev.key === '?') setLegend(els.legend.hidden);
 });
 
@@ -658,7 +851,9 @@ window.addEventListener('keydown', (ev) => {
 function resize() {
   const narrow = window.innerWidth <= 980;
   const availW = els.stage.clientWidth - (narrow ? 24 : 40) - 8;
-  const availH = narrow ? Infinity : els.stage.clientHeight - 40 - 8 - 150; // leave room for the feed
+  const gap = 18;
+  const feed = showSteps ? 150 + gap : 0;
+  const availH = narrow ? Infinity : els.stage.clientHeight - 40 - 8 - els.stats.offsetHeight - gap - feed;
   let s = Math.min(availW / W, availH / H);
   s = s >= 1 ? Math.floor(s * 4) / 4 : Math.max(0.4, s);
   scale = s;
@@ -667,8 +862,10 @@ function resize() {
   els.stage.style.setProperty('--office-w', `${W * s + 8}px`);
 }
 window.addEventListener('resize', resize);
-new ResizeObserver(resize).observe(els.stage);
-resize();
+const sizes = new ResizeObserver(resize);
+sizes.observe(els.stage);
+sizes.observe(els.stats);
+setSteps(showSteps);
 
 // ---------------------------------------------------------------- loop + data
 let last = performance.now();
@@ -706,4 +903,4 @@ function connect() {
 connect();
 
 // handy for debugging and screenshots
-window.tinyOffice = { actors, select: (k) => select(k), get state() { return state; }, setLegend, setLabels };
+window.tinyOffice = { actors, select: (k) => select(k), get state() { return state; }, setLegend, setLabels, setSteps };
