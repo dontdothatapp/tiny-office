@@ -457,7 +457,7 @@ function renderRooms() {
   }).join(''));
 }
 
-// One row per session: who, and what they are doing right now. The rest is a click away.
+// One row per session: who, what it cost so far, and what they are doing right now. The rest is a click away.
 function renderSessions() {
   els.sessions.hidden = !state.sessions.length;
   const chosen = selectedActor();
@@ -467,8 +467,8 @@ function renderSessions() {
     const pressed = !!chosen && chosen.session.id === s.id;
     return `<button class="row ${s.status}" data-key="${esc(`${s.id}:${ag.id}`)}" data-focus="row-${esc(s.id)}" aria-pressed="${pressed}" title="${esc(s.title)}">
       <img alt="" src="${portrait(lookOf(ag, s), true)}">
-      <span><b>${esc(s.title)}</b><span class="doing ${ag.status}">${esc(ag.label)}</span></span>
-      ${helpers ? `<span class="more" title="${plural(helpers, 'helper')}">+${helpers}</span>` : ''}</button>`;
+      <span><span class="line"><b>${esc(s.title)}</b>${s.usage ? `<span class="more" title="${esc(usageTitle(s.usage))}">${money(s.usage)}</span>` : ''}</span>
+        <span class="line"><span class="doing ${ag.status}">${esc(ag.label)}</span>${helpers ? `<span class="more" title="${plural(helpers, 'helper')}">+${helpers}</span>` : ''}</span></span></button>`;
   }).join(''));
 }
 

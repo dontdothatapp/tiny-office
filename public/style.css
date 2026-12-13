@@ -131,11 +131,12 @@ code { color: var(--amber); }
 .column > * { pointer-events: auto; }
 
 .sessions { flex: 0 1 auto; min-height: 120px; padding: 4px; }
-.row { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 12px; align-items: center; width: 100%; padding: 7px 10px 7px 8px; }
+.row { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; align-items: center; width: 100%; padding: 7px 10px 7px 8px; }
 .row:hover, .row[aria-pressed='true'] { background: var(--lift); }
 .row:focus-visible { outline-offset: -2px; }
 .row img { display: block; width: 36px; height: 40px; image-rendering: pixelated; }
-.row b, .row .doing { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .line { display: flex; gap: 12px; }
+.row b, .row .doing { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .more { color: var(--muted); }
 .row.idle b { color: var(--muted); font-weight: 400; }
 .row.idle img { opacity: 0.5; }

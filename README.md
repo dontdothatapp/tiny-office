@@ -52,7 +52,7 @@ Press <kbd>?</kbd>, or pick **Who's who** from the gear menu, for the same legen
 
 ## Following along
 
-- **The list** has one line for each session and one for what it is doing right now. Sessions that need you are on top, and `+2` means two helpers are on it. Point at a session to see where its agent is in the office.
+- **The list** shows each session, what it has cost so far (see [Usage and cost](#usage-and-cost)) and what it is doing right now. Sessions that need you are on top, and `+2` means two helpers are on it. Point at a session to see where its agent is in the office.
 - **The number on a room's sign** is how many agents are in there or on their way. In the waiting room only the ones that need you count, not the ones asleep.
 - **Click** anyone (or a session in the list) to read the last thing they said. **More** shows the branch, effort, tokens, your last prompt, the to-do list and recent steps.
 - **Open in Claude** on that card jumps to the session in the Claude desktop app. For a session running in a terminal you get **Copy command** instead, to paste into a terminal. Helpers open the session they belong to, because Claude has no link to a single helper.
@@ -72,7 +72,7 @@ claude auth login
 
 Being signed in to the desktop app isn't enough, as it keeps its own login. To turn limits off, start Tiny Office with `--no-limits`.
 
-**Tokens and cost.** Below the limits are the tokens each project used and what they would have cost at today's API prices. Click a session for its own. If you are on a subscription you don't pay this: it is only a comparison.
+**Tokens and cost.** Below the limits are the tokens each project used and what they would have cost at today's API prices. The list shows the cost of each session. If you are on a subscription you don't pay this: it is only a comparison.
 
 - Helpers count towards their session, and worktrees towards their project.
 - Most tokens are usually cache reads: the conversation so far, read again with every step at a small part of the normal price. Hover a total for the breakdown.
