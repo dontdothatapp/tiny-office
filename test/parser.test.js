@@ -464,14 +464,32 @@ test('stopping a background command, or the turn, hands the turn back to you', (
 });
 
 test('classifier covers the common tools', () => {
-  assert.equal(classifyTool('Bash', { command: 'git push origin main' }).room, 'ops');
+  assert.equal(classifyTool('Bash', { command: 'git push origin main' }).room, 'dev');
   assert.equal(classifyTool('Bash', { command: 'ls -la' }).room, 'library');
   assert.equal(classifyTool('Bash', { command: 'pytest -q' }).room, 'qa');
-  assert.equal(classifyTool('Bash', { command: 'docker compose up' }).room, 'ops');
+  assert.equal(classifyTool('Bash', { command: 'docker compose up' }).room, 'dev');
   assert.equal(classifyTool('WebSearch', { query: 'x' }).room, 'library');
   assert.equal(classifyTool('mcp__Claude_Browser__computer', {}).room, 'qa');
   assert.equal(classifyTool('mcp__github__get_issue', {}).room, 'library');
+  assert.equal(classifyTool('mcp__github__create_issue', {}).room, 'dev');
+  assert.equal(classifyTool('Monitor', {}).room, 'dev');
+  assert.equal(classifyTool('SomethingNew', {}).room, 'dev');
   assert.equal(classifyTool('ExitPlanMode', {}).needsUser, true);
+});
+
+test('a shell command that writes a file is dev work, even when it starts like one that only looks', () => {
+  const room = (command) => classifyTool('Bash', { command }).room;
+  assert.equal(room("cat > app.js <<'EOF'\nlet a = 1;\nEOF"), 'dev');
+  assert.equal(room('cd web && cat a.css b.css >> all.css'), 'dev');
+  assert.equal(room('echo "{}" | tee config.json'), 'dev');
+  assert.equal(room("sed -i '' s/a/b/ app.js"), 'dev');
+  assert.equal(room('grep -rn todo src 2>/dev/null'), 'library');
+  assert.equal(room('ls dist > /dev/null 2>&1'), 'library');
+  assert.equal(room('ls dist &>/dev/null'), 'library');
+  assert.equal(room('grep -n "a > b" app.js'), 'library');
+  assert.equal(room("awk '$1 > 5' sizes.txt"), 'library');
+  assert.equal(room("cat <<'EOF'\na > b\nEOF"), 'library');
+  assert.equal(room('npm test > out.txt'), 'qa', 'tests are still tests');
 });
 
 test('servers and watchers are told apart from commands that finish', () => {
@@ -518,7 +536,7 @@ test('rooms: each kind of work has its own, and thinking happens where the work 
   assert.equal(during('Read', { file_path: 'a.js' }), 'library');
   assert.equal(during('Edit', { file_path: 'a.js' }), 'dev');
   assert.equal(during('Bash', { command: 'npm test' }), 'qa');
-  assert.equal(during('Bash', { command: 'git push' }), 'ops');
+  assert.equal(during('Bash', { command: 'git push' }), 'dev');
   assert.equal(during('AskUserQuestion', {}), 'lobby');
   assert.equal(during('Agent', { description: 'x' }), 'break');
   assert.equal(roomAfter(prompt('go', 0), request(1)), 'planning', 'thinking before any work');

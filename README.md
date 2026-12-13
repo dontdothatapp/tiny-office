@@ -44,9 +44,8 @@ Press <kbd>?</kbd>, or pick **Who's who** from the gear menu, for the same legen
 | --- | --- |
 | Planning | Agents writing to-do lists or plans, and thinking at the start of a turn |
 | Library | Reading files, searching code, browsing the web |
-| Dev floor | Editing and writing files |
+| Dev floor | Editing and writing files, shell commands, git, deploys, MCP integrations |
 | QA lab | Running tests, builds, linters and browser checks. The board on the wall shows the latest results. |
-| Server room | Shell commands, git, deploys, MCP integrations |
 | Break room | Main agents waiting for their helpers to report back, or for a background command to finish |
 | Waiting for you | Sessions that finished, asked you a question, or probably need your permission |
 

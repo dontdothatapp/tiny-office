@@ -9,22 +9,28 @@ export const CORRIDOR_Y = 166;
 export const ENTRANCE = { x: -14, y: CORRIDOR_Y };
 const OUT = '#2e2226';
 
+// The dev floor is open plan: from the top right it runs down past the end of the corridor, so it
+// has no door (people turn off the corridor at `door`) and a second part, `annex`, below it.
+// `extra` is where people stand once every spot is taken.
 export const ROOMS = {
   planning: { label: 'PLANNING', x: 0, y: 0, w: 160, h: 144, top: true, door: 136, wall: '#ead9bb', floor: 'carpet', fc: ['#b5654f', '#a85b47'] },
   library: { label: 'LIBRARY', x: 160, y: 0, w: 160, h: 144, top: true, door: 184, wall: '#cdb892', floor: 'carpet', fc: ['#4e7a5a', '#476f52'] },
-  dev: { label: 'DEV FLOOR', x: 320, y: 0, w: 192, h: 144, top: true, door: 432, wall: '#d9dfe6', floor: 'wood', fc: ['#c49a6c', '#b38a5d'] },
+  dev: {
+    label: 'DEV FLOOR', x: 320, y: 0, w: 192, h: 144, top: true, door: 440, wall: '#d9dfe6', floor: 'wood', fc: ['#c49a6c', '#b38a5d'],
+    annex: { x: 384, y: 180, w: 128, h: 140 }, extra: { x: 454, y: 140, cols: 3, rowGap: 46 },
+  },
   lobby: { label: 'WAITING FOR YOU', x: 0, y: 180, w: 128, h: 140, top: false, door: 40, wall: '#e8d4c4', floor: 'carpet', fc: ['#4f6d9a', '#486390'] },
   break: { label: 'BREAK ROOM', x: 128, y: 180, w: 128, h: 140, top: false, door: 160, wall: '#f0e2c4', floor: 'checker', fc: ['#efe3c8', '#d8c7a2'] },
   qa: { label: 'QA LAB', x: 256, y: 180, w: 128, h: 140, top: false, door: 280, wall: '#e9eef0', floor: 'tile', fc: ['#e3e9ec', '#d0d9de'] },
-  ops: { label: 'SERVER ROOM', x: 384, y: 180, w: 128, h: 140, top: false, door: 410, wall: '#5b6472', floor: 'metal', fc: ['#3a4250', '#323946'] },
 };
 
 export const ROOM_TITLES = {
   planning: 'Planning room', library: 'Library', dev: 'Dev floor', lobby: 'Waiting room',
-  break: 'Break room', qa: 'QA lab', ops: 'Server room',
+  break: 'Break room', qa: 'QA lab',
 };
 
-const aisleY = (r) => (ROOMS[r].top ? 128 : 234);
+const inAnnex = (r, spot) => Boolean(r.annex) && spot.y >= r.annex.y;
+const aisleY = (r, spot) => (inAnnex(r, spot) ? 190 : r.top ? 128 : 234);
 
 // Spots: where people go. pose is what they do there.
 const SPOTS = {
@@ -39,9 +45,12 @@ const SPOTS = {
     [178, 112, 'read'], [302, 112, 'read'],
   ],
   dev: [
-    [352, 66, 'type'], [408, 66, 'type'], [464, 66, 'type'],
-    [352, 112, 'type'], [408, 112, 'type'], [464, 112, 'type'],
-    [496, 120, 'stand'], [336, 124, 'stand'],
+    [352, 66, 'type'], [412, 66, 'type'], [468, 66, 'type'],
+    [352, 112, 'type'], [412, 112, 'type'], [468, 112, 'type'],
+    [412, 216, 'type'], [468, 216, 'type'],
+    [412, 260, 'type'], [468, 260, 'type'],
+    [412, 304, 'type'], [468, 304, 'type'],
+    [496, 120, 'stand'], [336, 124, 'stand'], [498, 246, 'stand'], [498, 288, 'stand'],
   ],
   lobby: [
     [16, 254, 'sit'], [36, 254, 'sit'], [56, 254, 'sit'], [76, 254, 'sit'],
@@ -59,10 +68,6 @@ const SPOTS = {
     [276, 294, 'work'], [300, 294, 'work'], [324, 294, 'work'],
     [358, 306, 'stand'], [264, 310, 'stand'],
   ],
-  ops: [
-    [452, 254, 'work'], [474, 254, 'work'], [496, 254, 'work'],
-    [414, 286, 'type'], [454, 304, 'stand'], [496, 300, 'stand'], [400, 306, 'stand'],
-  ],
 };
 
 export function buildSpots() {
@@ -76,20 +81,20 @@ export function buildSpots() {
 /** Extra standing places when a room is full. */
 export function overflowSpot(room, n) {
   const r = ROOMS[room];
-  const cols = Math.max(2, Math.floor((r.w - 24) / 18));
-  const i = n % (cols * 2);
-  const x = r.x + 14 + (i % cols) * 18 + (n >= cols * 2 ? 6 : 0);
-  const y = r.top ? 112 + Math.floor(i / cols) * 10 : 300 + Math.floor(i / cols) * 8;
+  const at = r.extra || { x: r.x + 14, y: r.top ? 112 : 300, cols: Math.max(2, Math.floor((r.w - 24) / 18)), rowGap: r.top ? 10 : 8 };
+  const i = n % (at.cols * 2);
+  const x = at.x + (i % at.cols) * 18 + (n >= at.cols * 2 ? 6 : 0);
+  const y = at.y + Math.floor(i / at.cols) * at.rowGap;
   return { id: `${room}:x${n}`, room, x, y, pose: 'stand', occupant: null, extra: true };
 }
 
 // Walkways inside each room: people walk along x = lane before turning to
 // their spot, so they go around tables instead of through them.
-const LANES = { planning: 136, library: 184, dev: 436, qa: 342 };
+const LANES = { planning: 136, library: 184, dev: 440, qa: 342 };
 
 function inside(room, spot) {
   const r = ROOMS[room];
-  const ay = aisleY(room);
+  const ay = aisleY(r, spot);
   const lx = LANES[room] != null ? LANES[room] : spot.x;
   return [{ x: r.door, y: ay }, { x: lx, y: ay }, { x: lx, y: spot.y }, { x: spot.x, y: spot.y }];
 }
@@ -114,9 +119,8 @@ export function pathBetween(from, fromRoom, to, toRoom, lane = 0) {
 }
 
 export function roomAt(x, y) {
-  for (const [id, r] of Object.entries(ROOMS)) {
-    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return id;
-  }
+  const within = (b) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
+  for (const [id, r] of Object.entries(ROOMS)) if (within(r) || (r.annex && within(r.annex))) return id;
   return null;
 }
 
@@ -171,10 +175,6 @@ function drawFloor(ctx, r, x, y, w, h) {
   } else if (r.floor === 'tile') {
     for (let yy = y; yy < y + h; yy += 10) rect(ctx, x, yy, w, 1, b);
     for (let xx = x; xx < x + w; xx += 10) rect(ctx, xx, y, 1, h, b);
-  } else if (r.floor === 'metal') {
-    for (let yy = y; yy < y + h; yy += 16) rect(ctx, x, yy, w, 1, b);
-    for (let xx = x; xx < x + w; xx += 16) rect(ctx, xx, y, 1, h, b);
-    for (let yy = y + 3; yy < y + h; yy += 16) for (let xx = x + 3; xx < x + w; xx += 16) rect(ctx, xx, yy, 1, 1, '#566072');
   } else {
     for (let yy = y + 2; yy < y + h; yy += 6) for (let xx = x + ((yy / 6) % 2) * 3; xx < x + w; xx += 6) rect(ctx, xx, yy, 1, 1, b);
   }
@@ -208,7 +208,15 @@ export function renderBackground() {
   rect(ctx, 0, 144, W, 2, '#7f7465');
 
   for (const r of Object.values(ROOMS)) {
-    if (r.top) {
+    if (r.annex) {
+      const a = r.annex;
+      drawFloor(ctx, r, r.x, 28, r.w, 112);
+      drawFloor(ctx, r, a.x, 136, a.w, 180); // across the end of the corridor and down to the bottom wall
+      drawWallFace(ctx, r, r.x, 0, r.w);
+      rect(ctx, r.x, 140, a.x + 2 - r.x, 4, '#4a3b35');
+      rect(ctx, a.x, 144, 2, 36, shadeHex(r.fc[1], -0.25));
+      rect(ctx, a.x, 316, a.w, 4, '#4a3b35');
+    } else if (r.top) {
       drawFloor(ctx, r, r.x, 28, r.w, 112);
       drawWallFace(ctx, r, r.x, 0, r.w);
       // bottom wall with door gap
@@ -247,7 +255,6 @@ export function renderBackground() {
   for (const [id, r] of Object.entries(ROOMS)) {
     const { x, y, w } = signOf(id);
     if (r === ROOMS.lobby) plaque(ctx, r.label, x, y, w, '#ffd23f', '#3a2c33', '#1f171c');
-    else if (r === ROOMS.ops) plaque(ctx, r.label, x, y, w, '#bfe8ff', '#2b313b', '#1a1e25');
     else plaque(ctx, r.label, x, y, w);
   }
 
@@ -257,7 +264,6 @@ export function renderBackground() {
   drawLobbyWall(ctx);
   drawBreakWall(ctx);
   drawQaWall(ctx);
-  drawOpsWall(ctx);
 
   // rugs
   rect(ctx, 192, 96, 104, 32, '#8c3f3a');
@@ -373,19 +379,6 @@ function drawQaWall(ctx) {
   rect(ctx, 364, 198, 12, 1, '#d64b4b');
 }
 
-function drawOpsWall(ctx) {
-  for (let i = 0; i < 3; i++) {
-    const x = 440 + i * 22;
-    box(ctx, x, 184, 20, 50, '#262b34', '#121519');
-    for (let y = 188; y < 230; y += 6) {
-      rect(ctx, x + 2, y, 16, 4, '#353c48');
-      rect(ctx, x + 3, y + 1, 6, 1, '#1a1e25');
-    }
-  }
-  // cable tray
-  rect(ctx, 440, 182, 66, 2, '#1a1e25');
-}
-
 // ---------- live wall details ----------
 export function drawLive(ctx, t, env) {
   // windows: sky follows your local time
@@ -423,19 +416,6 @@ export function drawLive(ctx, t, env) {
   hand(((now.getHours() % 12) + now.getMinutes() / 60) * (Math.PI / 6), 3, '#2e2226');
   hand(now.getMinutes() * (Math.PI / 30), 4, '#2e2226');
   rect(ctx, cx, cy, 1, 1, '#d64b4b');
-
-  // server LEDs
-  for (let i = 0; i < 3; i++) {
-    const x = 440 + i * 22;
-    for (let row = 0; row < 7; row++) {
-      const y = 188 + row * 6;
-      for (let k = 0; k < 3; k++) {
-        const phase = Math.floor(t / (180 + ((i * 7 + row * 13 + k * 5) % 9) * 40));
-        const on = (phase + i + row * 3 + k) % 3 !== 0;
-        rect(ctx, x + 11 + k * 2, y + 1, 1, 1, on ? (k === 2 && row % 3 === 0 ? '#ffb84d' : '#5ef08a') : '#1a3324');
-      }
-    }
-  }
 
   // QA board: last test runs across all sessions (green pass, red fail)
   const results = (env.qa || []).slice(-6);
@@ -489,12 +469,12 @@ function desk(cx, fy) {
   };
 }
 
-function chairBack(cx, fy, color = '#3a3f4b') {
+function chairBack(cx, fy) {
   return {
     sortY: fy - 2,
     draw(ctx) {
-      box(ctx, cx - 6, fy - 19, 12, 12, color, '#1e2127');
-      rect(ctx, cx - 4, fy - 17, 8, 2, shadeHex(color, 0.2));
+      box(ctx, cx - 6, fy - 19, 12, 12, '#3a3f4b', '#1e2127');
+      rect(ctx, cx - 4, fy - 17, 8, 2, shadeHex('#3a3f4b', 0.2));
     },
   };
 }
@@ -628,36 +608,6 @@ function waterCooler(x, y) {
   };
 }
 
-function deployButton(x, y) {
-  return {
-    sortY: y,
-    draw(ctx, t) {
-      box(ctx, x - 5, y - 12, 10, 12, '#6f7784', '#2b313b');
-      rect(ctx, x - 4, y - 11, 8, 1, '#8e99a3');
-      box(ctx, x - 4, y - 16, 8, 5, Math.floor(t / 700) % 2 ? '#ff5a5a' : '#d63c3c', '#5a1a1a');
-      rect(ctx, x - 2, y - 15, 3, 1, '#ff9a9a');
-    },
-  };
-}
-
-function terminalDesk(cx, fy) {
-  return {
-    sortY: fy + 10,
-    draw(ctx, t, env) {
-      const top = fy - 4;
-      box(ctx, cx - 20, top, 40, 7, '#3a3f4b', '#1a1e25');
-      box(ctx, cx - 19, top + 6, 38, 8, '#2b313b', '#1a1e25');
-      box(ctx, cx + 6, top - 12, 16, 12, '#1a1e25', '#0d0f12');
-      rect(ctx, cx + 13, top, 3, 2, '#1a1e25');
-      const active = env.typing && env.typing.has(`${cx},${fy}`);
-      for (let i = 0; i < 4; i++) {
-        const w = active ? 3 + ((Math.floor(t / 150) + i * 3) % 9) : 4 + i;
-        rect(ctx, cx + 8, top - 10 + i * 2, Math.min(w, 12), 1, '#5ef08a');
-      }
-    },
-  };
-}
-
 function shelfQA(x, y) {
   return {
     sortY: y,
@@ -716,14 +666,11 @@ export function buildProps() {
   props.push(globe(306, 132));
   props.push(plant(172, 134));
   // dev
-  for (const fy of [66, 112]) {
-    for (const cx of [352, 408, 464]) {
-      props.push(chairBack(cx, fy));
-      props.push(desk(cx, fy));
-    }
-  }
+  for (const [x, y, pose] of SPOTS.dev) if (pose === 'type') props.push(chairBack(x, y), desk(x, y));
   props.push(printer(497, 92));
-  props.push(plant(500, 132, true));
+  props.push(plant(396, 156, true));
+  props.push(plant(498, 222, true));
+  props.push(waterCooler(499, 312));
   // lobby
   for (const cx of [16, 36, 56, 76]) props.push(waitChair(cx, 254));
   props.push(...couch(18, 300, 56, '#d9a441'));
@@ -738,13 +685,8 @@ export function buildProps() {
   props.push(bench(264, 252, 72));
   props.push(bench(264, 294, 72));
   props.push(shelfQA(348, 300));
-  // ops
-  props.push(chairBack(414, 286, '#2b313b'));
-  props.push(terminalDesk(414, 286));
-  props.push(deployButton(476, 300));
   // corridor
   props.push(plant(250, 156));
-  props.push(plant(470, 156, true));
   props.push(waterCooler(88, 156));
   return props;
 }

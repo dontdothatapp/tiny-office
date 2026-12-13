@@ -595,9 +595,8 @@ function renderLegend() {
   const rooms = [
     ['Planning', 'plans, to-dos, first thoughts'],
     ['Library', 'reading and searching'],
-    ['Dev floor', 'writing code'],
+    ['Dev floor', 'writing code, shell, git, deploys'],
     ['QA lab', 'tests, builds, checks'],
-    ['Server room', 'shell, git, deploys'],
     ['Break room', 'waiting for a helper or command'],
     ['Waiting', 'done, asking, or needs your OK'],
   ];
