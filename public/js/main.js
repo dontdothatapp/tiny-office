@@ -5,6 +5,7 @@ import {
   makeLook, drawCharacter, drawShadow, drawRing, drawBubble, drawIcon, SESSION_COLORS, hash,
 } from './sprites.js';
 import { textCanvas } from './font.js';
+import { createDismissed, canDismiss } from './dismissed.js';
 
 const SPEED = 62; // logical px per second
 const ROOM_DEBOUNCE = 1100; // ms a new room must stay wanted before someone walks there
@@ -51,6 +52,7 @@ let showMore = false; // the extra facts in the detail card
 let showAllProjects = false;
 let openPop = null; // which of the pops is open
 let offline = false;
+const dismissed = createDismissed(localStorage);
 let copiedKey = null; // the agent whose resume command was just copied
 const actors = new Map();
 
@@ -203,8 +205,13 @@ function onState(s) {
   state = s;
   clockOffset = Date.now() - s.now;
   offline = false;
+  syncActors();
+}
+
+function syncActors() {
+  state.sessions = state.sessions.filter((s) => !dismissed.has(s));
   const seen = new Set();
-  for (const sess of s.sessions) {
+  for (const sess of state.sessions) {
     for (const ag of sess.agents) {
       const key = `${sess.id}:${ag.id}`;
       seen.add(key);
@@ -487,6 +494,7 @@ function renderDetail() {
     ${team}
     <p class="meta">${meta}</p>
     <div class="actions">${openAction(a)}
+      ${canDismiss(s) ? '<button class="text-btn" data-home data-focus="home" title="Leaves the office until something happens in this session">Send home</button>' : ''}
       <button class="text-btn" data-more data-focus="more" aria-expanded="${showMore}">${showMore ? 'Less' : 'More'}</button></div>
     ${showMore ? moreInfo(ag, s) : ''}`);
 }
@@ -516,7 +524,7 @@ function openAction(a) {
   if (!link) return '<span></span>';
   const whose = a.agent.isMain ? 'this session' : 'the session this helper works for';
   if (link.href) return `<a class="go" data-focus="open" href="${esc(link.href)}" title="Opens ${whose}">Open in Claude</a>`;
-  return `<button class="go" data-copy data-focus="open" title="Paste it into a terminal to reopen ${whose}:\n${esc(link.command)}">${copiedKey === a.key ? 'Copied to clipboard' : 'Copy resume command'}</button>`;
+  return `<button class="go" data-copy data-focus="open" title="Paste it into a terminal to reopen ${whose}:\n${esc(link.command)}">${copiedKey === a.key ? 'Copied' : 'Copy command'}</button>`;
 }
 
 // Every step across all sessions. It shares its place with the selected agent.
@@ -692,6 +700,11 @@ els.detail.addEventListener('click', async (ev) => {
     return renderDetail();
   }
   const a = selectedActor();
+  if (a && ev.target.closest('[data-home]')) {
+    dismissed.add(a.session);
+    selectedKey = null;
+    return syncActors();
+  }
   if (!a || !ev.target.closest('[data-copy]')) return;
   try {
     await navigator.clipboard.writeText(a.session.link.command);

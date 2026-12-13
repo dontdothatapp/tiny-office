@@ -155,7 +155,8 @@ code { color: var(--amber); }
 .team button { padding: 3px 3px 0; }
 .team button:hover, .team button[aria-pressed='true'] { background: var(--lift); }
 .team img { display: block; width: 27px; height: 30px; image-rendering: pixelated; }
-.actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.actions > :first-child { margin-right: auto; }
 .go { padding: 6px 12px; background: var(--amber); color: #241c22; font-weight: 600; text-decoration: none; }
 .go:hover { background: #ffc870; }
 .text-btn { color: var(--muted); }

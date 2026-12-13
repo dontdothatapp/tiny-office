@@ -138,3 +138,33 @@ test('sessions at work keep their place, and the ones that need you come first',
   log('mid', use('AskUserQuestion', {}, 500));
   assert.deepEqual(order(), ['mid', 'new', 'old']);
 });
+
+test('an open session goes home an hour after it finished, and comes back when it wakes up', (t) => {
+  const { dir, proj, w, cleanup } = setup();
+  t.after(cleanup);
+  const log = path.join(proj, 's1.jsonl');
+  fs.writeFileSync(log, line({ type: 'assistant', timestamp: iso(0), message: { content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn' } }));
+  goLive(dir, {});
+  tick(w);
+  const there = (min) => w.snapshot(Date.now() + min * MIN).sessions.length === 1;
+  assert.equal(there(59), true, 'asleep, but still in');
+  assert.equal(there(61), false);
+  w.windowMs = 120 * MIN;
+  assert.equal(there(61), true, 'a longer --window keeps it longer');
+  w.windowMs = 30 * MIN;
+  fs.appendFileSync(log, line({ type: 'user', timestamp: iso(-90 * MIN), message: { content: 'one more thing' } }));
+  tick(w);
+  assert.equal(there(91), true, 'a new prompt brings it back');
+  assert.equal(there(152), false, 'an hour without a reply is not work');
+});
+
+test('an open session that is at work or waiting for your answer never goes home', (t) => {
+  for (const [name, input] of [['AskUserQuestion', {}], ['ExitPlanMode', {}], ['Bash', { command: 'npm test' }]]) {
+    const { dir, proj, w, cleanup } = setup();
+    t.after(cleanup);
+    goLive(dir, {});
+    fs.writeFileSync(path.join(proj, 's1.jsonl'), line({ type: 'assistant', timestamp: iso(0), message: { content: [{ type: 'tool_use', id: name, name, input }], stop_reason: 'tool_use' } }));
+    tick(w);
+    assert.equal(w.snapshot(Date.now() + 180 * MIN).sessions.length, 1, name);
+  }
+});

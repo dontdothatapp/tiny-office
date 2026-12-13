@@ -43,7 +43,8 @@ Tiny Office: watch your Claude Code sessions as a pixel-art office.
 Usage: node server.js [options]
 
   --port <n>          Port to listen on (default 4317)
-  --window <minutes>  Show sessions active in the last N minutes (default 30)
+  --window <minutes>  Show sessions active in the last N minutes (default 30;
+                      open ones stay for at least an hour)
   --claude-dir <dir>  Claude Code data folder (default ~/.claude)
   --demo              Show made-up sessions instead of your real ones
   --open              Open the office in your browser

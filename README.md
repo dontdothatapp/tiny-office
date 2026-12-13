@@ -55,7 +55,8 @@ Press <kbd>?</kbd>, or pick **Who's who** from the gear menu, for the same legen
 - **The list** has one line for each session and one for what it is doing right now. Sessions that need you are on top, and `+2` means two helpers are on it. Point at a session to see where its agent is in the office.
 - **The number on a room's sign** is how many agents are in there or on their way. In the waiting room only the ones that need you count, not the ones asleep.
 - **Click** anyone (or a session in the list) to read the last thing they said. **More** shows the branch, effort, tokens, your last prompt, the to-do list and recent steps.
-- **Open in Claude** on that card jumps to the session in the Claude desktop app. For a session running in a terminal you get **Copy resume command** instead. Helpers open the session they belong to, because Claude has no link to a single helper.
+- **Open in Claude** on that card jumps to the session in the Claude desktop app. For a session running in a terminal you get **Copy command** instead, to paste into a terminal. Helpers open the session they belong to, because Claude has no link to a single helper.
+- **Send home** on that card clears someone who has nothing left to do, such as a finished session or one waiting for you. The session itself is not touched, and they walk back in as soon as something happens in it. Your browser remembers who you sent home.
 - **`2 need you`** at the top goes to the next session that needs you each time you click it. The browser tab shows the same number, for example `(2) Tiny Office`.
 - **The gear** has two extras that are off until you want them: **Labels** (<kbd>L</kbd>) puts what everyone is doing above their heads, and **Latest steps** (<kbd>S</kbd>) lists every step across all sessions as it happens.
 
@@ -88,7 +89,7 @@ Out of the box there are no hooks to set up, and nothing in your Claude Code set
 Some states are educated guesses:
 
 - If a quick tool (an edit or a file read) hasn't finished after 15 seconds, the agent is shown as *probably* waiting for your permission. The optional hooks below replace this guess.
-- A session that finished its turn shows as "your turn" for 20 minutes, then dozes off (idle).
+- A session that finished its turn shows as "your turn" for 20 minutes, then dozes off (idle). After a quiet hour it goes home, even if it is still open in Claude. Sessions that are at work, or waiting for you to answer a question or approve something, stay.
 - A session that ended its turn while a background command runs (say, a timer before it checks on something) waits in the break room until the command finishes, since Claude Code wakes it then. Servers and watchers are told apart by their command and description and don't count, nor does anything still running after an hour.
 - A helper is shown until it reports back, is stopped, or writes nothing for 5 minutes (an hour if it is inside one long command, such as a build).
 - Reasoning effort appears only with recent Claude Code versions, which record it in the log. For older logs it shows as unknown.
@@ -129,7 +130,8 @@ node server.js --uninstall-hooks
 node server.js [options]
 
   --port <n>          Port to listen on (default 4317)
-  --window <minutes>  Show sessions active in the last N minutes (default 30)
+  --window <minutes>  Show sessions active in the last N minutes (default 30;
+                      open ones stay for at least an hour)
   --claude-dir <dir>  Claude Code data folder (default ~/.claude)
   --demo              Show made-up sessions instead of your real ones
   --open              Open the office in your browser
